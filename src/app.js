@@ -1,13 +1,18 @@
 const STORE_KEY = 'word-screener-v1';
+const POOL_KEY = 'word-screener-pool-v1';
 
 // decision: { s: 'known' | 'unknown' | 'ignored', t: epoch ms,
 //             r: 1 if the meaning was revealed before deciding,
 //             tr: 1 once an unknown word was transferred to the card tool }
 
+// pool: { name: string, at: epoch ms, entries: [{ word, zipf }] }
+// The imported word list lives in localStorage so it survives a reload.
+
 const $ = (id) => document.getElementById(id);
 
-const words = parseData(DATA);
-const byWord = new Map(words.map((w) => [w.word, w]));
+let pool = loadPool();
+let words = pool ? makePool(pool.entries) : [];
+let byWord = new Map(words.map((w) => [w.word, w]));
 let state = loadState();
 let current = null;
 const seenMeaning = new Set(); // words whose meaning was revealed this session
@@ -26,6 +31,84 @@ function loadState() {
 
 function saveState() {
 	localStorage.setItem(STORE_KEY, JSON.stringify(state));
+}
+
+// ---------- word pool ----------
+
+function loadPool() {
+	try {
+		const p = JSON.parse(localStorage.getItem(POOL_KEY));
+		if (p && Array.isArray(p.entries)) {
+			return { name: p.name || '', at: p.at || 0, entries: p.entries };
+		}
+	} catch (e) {
+		/* corrupt or absent: no pool */
+	}
+	return null;
+}
+
+function setPool(p) {
+	pool = p;
+	words = p ? makePool(p.entries) : [];
+	byWord = new Map(words.map((w) => [w.word, w]));
+}
+
+function importWordList(file) {
+	file.text().then((text) => {
+		const { entries, skipped, withFreq } = parseWordList(text);
+		if (!entries.length) {
+			alert(
+				`No usable words found in “${file.name}”.\n\n` +
+					'Expected one word per line — plain text, CSV or TSV.'
+			);
+			return;
+		}
+
+		let carried = 0;
+		for (const e of entries) if (decisionOf(state.decisions, e.word)) carried++;
+
+		const p = { name: file.name, at: Date.now(), entries };
+		try {
+			localStorage.setItem(POOL_KEY, JSON.stringify(p));
+		} catch (e) {
+			alert(
+				`“${file.name}” is too large for browser storage (${entries.length.toLocaleString()} words).\n\n` +
+					'Try a smaller list, or split it up.'
+			);
+			return;
+		}
+
+		setPool(p);
+		undoStack.length = 0;
+		current = null;
+		renderAll();
+		nextWord();
+		showView('screen');
+
+		let msg = `${entries.length.toLocaleString()} words loaded`;
+		if (!withFreq) msg += ' · no frequency data, order is random';
+		if (skipped) msg += ` · ${skipped.toLocaleString()} lines skipped`;
+		if (carried) msg += ` · ${carried.toLocaleString()} earlier ratings matched`;
+		toast(msg);
+	});
+}
+
+function clearPool() {
+	if (!words.length) return;
+	if (!confirm('Remove the imported word list? Your screening progress is kept.')) return;
+	localStorage.removeItem(POOL_KEY);
+	setPool(null);
+	current = null;
+	renderAll();
+}
+
+let toastTimer = null;
+function toast(msg) {
+	const el = $('toast');
+	el.textContent = msg;
+	el.classList.add('show');
+	clearTimeout(toastTimer);
+	toastTimer = setTimeout(() => el.classList.remove('show'), 3600);
 }
 
 // ---------- screening ----------
@@ -52,7 +135,8 @@ function undo() {
 	if (!w) return;
 	delete state.decisions[w];
 	saveState();
-	current = byWord.get(w);
+	current = byWord.get(w) || null;
+	if (!current) return renderCard();
 	renderCard();
 	renderStats();
 	if (seenMeaning.has(w)) reveal(); // the meaning was already shown — keep it honest
@@ -114,12 +198,16 @@ function escapeHtml(s) {
 
 // ---------- collected list ----------
 
+// Unknown words, most frequent first. Words that were screened under an earlier
+// pool stay in the list even after the pool is swapped or cleared, so a list of
+// gaps is never silently lost.
 function collected() {
-	return Object.entries(state.decisions)
-		.filter(([, d]) => d.s === 'unknown' && !d.tr)
-		.map(([w]) => byWord.get(w))
-		.filter(Boolean)
-		.sort((a, b) => b.zipf - a.zipf);
+	const out = [];
+	for (const [w, d] of Object.entries(state.decisions)) {
+		if (d.s !== 'unknown' || d.tr) continue;
+		out.push(byWord.get(w) || { word: w, zipf: DEFAULT_ZIPF, hasFreq: false });
+	}
+	return out.sort((a, b) => b.zipf - a.zipf);
 }
 
 function transferred() {
@@ -135,17 +223,17 @@ function renderCollected() {
 	$('collected-list').innerHTML = list
 		.map(
 			(w) => `<li>
-				<span class="w">${w.word}</span>
-				<span class="zipf" title="Zipf frequency">${w.zipf.toFixed(1)}</span>
+				<span class="w">${escapeHtml(w.word)}</span>
+				${w.hasFreq ? `<span class="zipf" title="Zipf frequency">${w.zipf.toFixed(1)}</span>` : ''}
 				${state.decisions[w.word].r ? '<span class="peeked" title="meaning was revealed">○</span>' : ''}
-				<button class="small" data-transfer="${w.word}">✓ transferred</button>
+				<button class="small" data-transfer="${escapeHtml(w.word)}">✓ transferred</button>
 			</li>`
 		)
 		.join('');
 	const tr = transferred();
 	$('transferred-count').textContent = tr.length;
 	$('transferred-list').innerHTML = tr
-		.map((w) => `<li><span class="w">${w}</span> <button class="small" data-untransfer="${w}">undo</button></li>`)
+		.map((w) => `<li><span class="w">${escapeHtml(w)}</span> <button class="small" data-untransfer="${escapeHtml(w)}">undo</button></li>`)
 		.join('');
 }
 
@@ -170,45 +258,75 @@ function flash(id, text) {
 
 // ---------- stats / data ----------
 
+const pct = (num, den) => (den ? ((num / den) * 100).toFixed(1) : '0.0');
+
 function renderStats() {
 	const ds = Object.values(state.decisions);
 	const total = words.length;
+	const anyFreq = words.some((w) => w.hasFreq);
 	const done = ds.length;
 	const unknown = ds.filter((d) => d.s === 'unknown').length;
 	const midnight = new Date();
 	midnight.setHours(0, 0, 0, 0);
 	const today = ds.filter((d) => d.t >= midnight.getTime()).length;
-	$('progress').textContent =
-		`${done.toLocaleString()} / ${total.toLocaleString()} screened · ` +
-		`${unknown} unknown · ${today} today`;
+
+	$('progress').textContent = total
+		? `${done.toLocaleString()} / ${total.toLocaleString()} screened · ` +
+		  `${unknown} unknown · ${today} today`
+		: 'No word list loaded — import one to start screening.';
 	$('tab-collected').textContent = `Collected (${collected().length})`;
+
+	$('pool-info').textContent = total
+		? `${total.toLocaleString()} words` +
+		  (pool && pool.name ? ` · imported from ${pool.name}` : '') +
+		  (anyFreq ? '' : ' · no frequency data')
+		: 'No word list loaded yet. Import a plain-text or CSV/TSV list of words.';
 
 	// share of running-text word occurrences covered by decided words
 	let freqDone = 0;
 	let freqTotal = 0;
-	for (const w of words) {
-		const f = Math.pow(10, w.zipf);
-		freqTotal += f;
-		if (decisionOf(state.decisions, w.word)) freqDone += f;
+	if (anyFreq) {
+		for (const w of words) {
+			if (!w.hasFreq) continue;
+			const f = Math.pow(10, w.zipf);
+			freqTotal += f;
+			if (decisionOf(state.decisions, w.word)) freqDone += f;
+		}
 	}
+
 	const known = ds.filter((d) => d.s === 'known').length;
 	const ignored = ds.filter((d) => d.s === 'ignored').length;
 	const peeked = ds.filter((d) => d.r).length;
+	const rows = [
+		['Pool', `${total.toLocaleString()} words`],
+		['Screened', `${done.toLocaleString()}${total ? ` (${pct(done, total)}%)` : ''}`],
+		['Known', known.toLocaleString()],
+		['Unknown', unknown.toLocaleString()],
+		['Ignored', ignored.toLocaleString()],
+		['Revealed before deciding', peeked.toLocaleString()],
+	];
+	if (anyFreq) {
+		rows.push([
+			'Text coverage of screened words',
+			`${(freqTotal ? (freqDone / freqTotal) * 100 : 0).toFixed(2)}%`,
+		]);
+	}
+
 	renderBands();
-	$('stats').innerHTML = `
-		<tr><td>Pool</td><td>${total.toLocaleString()} words (Pknown ≥ 0.90)</td></tr>
-		<tr><td>Screened</td><td>${done.toLocaleString()} (${((done / total) * 100).toFixed(1)}%)</td></tr>
-		<tr><td>Known</td><td>${known.toLocaleString()}</td></tr>
-		<tr><td>Unknown</td><td>${unknown.toLocaleString()}</td></tr>
-		<tr><td>Ignored</td><td>${ignored.toLocaleString()}</td></tr>
-		<tr><td>Revealed before deciding</td><td>${peeked.toLocaleString()}</td></tr>
-		<tr><td>Text coverage of screened words</td><td>${((freqDone / freqTotal) * 100).toFixed(2)}%</td></tr>`;
+	$('stats').innerHTML = rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('');
 }
 
 const BAND_LABELS = ['< 2.0', '2.0–2.5', '2.5–3.0', '3.0–3.5', '3.5–4.0', '4.0–4.5', '4.5–5.0', '≥ 5.0'];
 
 // per-band screening stats and the P(unknown) estimate driving the draw
 function renderBands() {
+	const anyFreq = words.some((w) => w.hasFreq);
+	$('band-help').hidden = !anyFreq;
+	if (!anyFreq) {
+		$('bands').innerHTML =
+			'<tr><td>This word list has no frequency data, so every word is equally likely to be drawn.</td></tr>';
+		return;
+	}
 	const pu = bandPUnknown(words, state.decisions);
 	const poolN = new Array(BAND_LABELS.length).fill(0);
 	const seen = new Array(BAND_LABELS.length).fill(0);
@@ -263,13 +381,16 @@ function resetState() {
 // ---------- rendering / navigation ----------
 
 function renderCard() {
-	const done = !current;
-	$('word').textContent = done ? '🎉 Pool exhausted!' : current.word;
+	const empty = words.length === 0;
+	const done = !empty && !current;
+	$('empty').hidden = !empty;
+	$('word').hidden = empty;
+	if (!empty) $('word').textContent = done ? '🎉 Every word screened!' : current.word;
 	$('definition').hidden = true;
 	$('definition').innerHTML = '';
-	for (const b of ['btn-known', 'btn-unknown', 'btn-reveal', 'btn-ignore']) {
-		$(b).disabled = done;
-	}
+	$('controls').hidden = empty;
+	$('secondary').hidden = empty;
+	for (const b of ['btn-known', 'btn-unknown', 'btn-reveal', 'btn-ignore']) $(b).disabled = empty || done;
 }
 
 function renderAll() {
@@ -299,6 +420,13 @@ $('btn-copy').addEventListener('click', copyCollected);
 $('btn-transfer-all').addEventListener('click', markAllTransferred);
 $('btn-export').addEventListener('click', exportState);
 $('btn-reset').addEventListener('click', resetState);
+$('btn-import-pool').addEventListener('click', () => $('pool-file').click());
+$('btn-import-empty').addEventListener('click', () => $('pool-file').click());
+$('btn-clear-pool').addEventListener('click', clearPool);
+$('pool-file').addEventListener('change', (e) => {
+	if (e.target.files[0]) importWordList(e.target.files[0]);
+	e.target.value = '';
+});
 $('import-file').addEventListener('change', (e) => {
 	if (e.target.files[0]) importState(e.target.files[0]);
 	e.target.value = '';
@@ -321,10 +449,33 @@ for (const v of ['screen', 'collected', 'data']) {
 	$(`tab-${v}`).addEventListener('click', () => showView(v));
 }
 
+// drag & drop a word list anywhere on the page
+let dragDepth = 0;
+document.addEventListener('dragenter', (e) => {
+	if (!e.dataTransfer || !Array.from(e.dataTransfer.types).includes('Files')) return;
+	dragDepth++;
+	document.body.classList.add('dragging');
+});
+document.addEventListener('dragover', (e) => e.preventDefault());
+document.addEventListener('dragleave', () => {
+	if (--dragDepth <= 0) {
+		dragDepth = 0;
+		document.body.classList.remove('dragging');
+	}
+});
+document.addEventListener('drop', (e) => {
+	e.preventDefault();
+	dragDepth = 0;
+	document.body.classList.remove('dragging');
+	const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+	if (f) importWordList(f);
+});
+
 document.addEventListener('keydown', (e) => {
 	if (e.altKey || e.ctrlKey || e.metaKey) return;
 	if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) return;
 	if ($('view-screen').hidden) return;
+	if (!words.length) return;
 	const key = e.key.toLowerCase();
 	if (key === 'j' || e.key === 'ArrowRight') decide('known');
 	else if (key === 'n' || e.key === 'ArrowLeft') decide('unknown');
@@ -353,4 +504,4 @@ $('card').addEventListener('touchend', (e) => {
 }, { passive: true });
 
 renderAll();
-nextWord();
+if (words.length) nextWord();

@@ -36,12 +36,27 @@
 		margin-top: 1.5rem; padding: 2rem 1.5rem; min-height: 14rem;
 		display: flex; flex-direction: column; align-items: center; justify-content: center;
 		user-select: none; -webkit-user-select: none;
+		transition: outline-color 0.15s;
 	}
 	#word { font-size: 2.4rem; font-weight: 600; text-align: center; overflow-wrap: anywhere; cursor: pointer; }
+	#word[hidden] { display: none; }
+	#empty { text-align: center; }
+	#empty .empty-title { font-size: 1.15rem; font-weight: 600; margin: 0 0 0.5rem; }
+	#empty .empty-sub {
+		color: var(--muted); font-size: 0.9rem; line-height: 1.55;
+		margin: 0 auto 1.1rem; max-width: 24rem;
+	}
+	#empty button {
+		font-size: 0.9rem; font-weight: 500; padding: 0.55rem 1.1rem;
+		border-radius: 0.5rem; border: 1px solid var(--accent);
+		background: var(--card); color: var(--accent); cursor: pointer;
+	}
+	#empty button:hover { background: var(--accent); color: var(--card); }
 	#definition { margin-top: 1.25rem; font-size: 0.95rem; text-align: center; max-width: 34rem; user-select: text; }
 	#definition .links a { color: var(--accent); margin: 0 0.5rem; }
 	#definition .defs { color: var(--muted); line-height: 1.5; }
 	#controls { display: flex; gap: 0.75rem; margin-top: 1.25rem; }
+	#controls[hidden], #secondary[hidden] { display: none; }
 	#controls button {
 		flex: 1; font-size: 1rem; padding: 0.9rem 0.5rem; border-radius: 0.75rem;
 		border: 1px solid var(--border); background: var(--card); color: var(--text); cursor: pointer;
@@ -80,6 +95,19 @@
 	.danger { border-color: var(--red) !important; color: var(--red) !important; }
 	label.filebtn { display: inline-block; }
 	label.filebtn input { display: none; }
+	.pool-meta { color: var(--muted); font-size: 0.85rem; line-height: 1.6; }
+	code {
+		font-size: 0.85em; background: var(--bg); border: 1px solid var(--border);
+		border-radius: 0.25rem; padding: 0.05em 0.35em;
+	}
+	#toast {
+		position: fixed; left: 50%; bottom: 1.5rem; transform: translate(-50%, 1rem);
+		background: var(--text); color: var(--bg); padding: 0.6rem 1rem;
+		border-radius: 0.6rem; font-size: 0.85rem; max-width: min(90vw, 32rem);
+		opacity: 0; pointer-events: none; transition: opacity 0.18s, transform 0.18s; z-index: 10;
+	}
+	#toast.show { opacity: 1; transform: translate(-50%, 0); }
+	body.dragging #card { outline: 2px dashed var(--accent); outline-offset: 4px; }
 </style>
 </head>
 <body>
@@ -95,6 +123,14 @@
 
 <main id="view-screen">
 	<div id="card">
+		<div id="empty" hidden>
+			<p class="empty-title">No word list loaded</p>
+			<p class="empty-sub">
+				Import a list of words to start screening. Plain text, CSV or TSV — one word
+				per line. You can also drop a file anywhere on this page.
+			</p>
+			<button type="button" id="btn-import-empty">Import word list…</button>
+		</div>
 		<div id="word"></div>
 		<div id="definition" hidden></div>
 	</div>
@@ -125,41 +161,63 @@
 
 <main id="view-data" hidden>
 	<table id="stats"></table>
+
+	<h2>Word pool</h2>
+	<p class="pool-meta" id="pool-info"></p>
+	<div class="actions">
+		<button type="button" id="btn-import-pool">Import word list</button>
+		<button type="button" id="btn-clear-pool" class="danger">Clear word pool</button>
+	</div>
+	<details>
+		<summary>Accepted word-list formats</summary>
+		<p class="pool-meta">
+			UTF-8, one entry per line. Blank lines and lines starting with <code>#</code> are ignored.
+		</p>
+		<p class="pool-meta">
+			<code>abandon</code> — just the word<br>
+			<code>abandon,2.3</code> or <code>abandon 2.3</code> — word plus Zipf frequency<br>
+			<code>abandon,0.95,2.3</code> — word, prevalence, Zipf<br>
+			<code>word,zipf,meaning</code> — any order, provided the first line names the columns
+		</p>
+		<p class="pool-meta">
+			The second form is only picked up when the value looks like a Zipf score (1–8).
+			Words without frequency data are all treated as Zipf 4, which makes the draw order
+			random rather than frequency-aware. Duplicate words are dropped; the first
+			spelling wins.
+		</p>
+	</details>
+
 	<h2>Frequency bands</h2>
-	<p style="color: var(--muted); font-size: 0.85rem; line-height: 1.5;">
-		Words are drawn with probability proportional to frequency<sup>1.25</sup> ×
-		estimated chance that <em>you</em> don’t know them. The estimate below starts
-		from a typical-learner prior and is updated by your answers per band.
-	</p>
-	<p style="color: var(--muted); font-size: 0.85rem; line-height: 1.5;">
-		Zipf measures how common a word is: one point = 10× more frequent.
-		Zipf&nbsp;5 ≈ 100× per million words (<em>water</em>), Zipf&nbsp;4 ≈ 10×
-		per million (<em>jewelry</em>), Zipf&nbsp;3 ≈ 1× per million
-		(<em>armpit</em>), Zipf&nbsp;2 ≈ once per 10&nbsp;million (<em>osmosis</em>).
-	</p>
+	<div id="band-help">
+		<p class="pool-meta">
+			Words are drawn with probability proportional to frequency<sup>1.25</sup> ×
+			estimated chance that <em>you</em> don’t know them. The estimate below starts
+			from a typical-learner prior and is updated by your answers per band.
+		</p>
+		<p class="pool-meta">
+			Zipf measures how common a word is: one point = 10× more frequent.
+			Zipf&nbsp;5 ≈ 100× per million words (<em>water</em>), Zipf&nbsp;4 ≈ 10×
+			per million (<em>jewelry</em>), Zipf&nbsp;3 ≈ 1× per million
+			(<em>armpit</em>), Zipf&nbsp;2 ≈ once per 10&nbsp;million (<em>osmosis</em>).
+		</p>
+	</div>
 	<table id="bands"></table>
+
 	<div class="actions">
 		<button id="btn-export">Export backup</button>
 		<label class="filebtn"><button onclick="this.parentNode.querySelector('input').click()">Import backup</button><input type="file" id="import-file" accept="application/json"></label>
 		<button id="btn-reset" class="danger">Reset everything</button>
 	</div>
-	<p style="color: var(--muted); font-size: 0.85rem; line-height: 1.5;">
-		Progress lives in this browser’s localStorage — use export/import to move it
-		between devices.
-	</p>
-	<p style="color: var(--muted); font-size: 0.85rem; line-height: 1.5;">
-		Word pool (words with Pknown ≥ 0.90, incl. SUBTLEX-US Zipf frequencies):
-		Brysbaert, Mandera, McCormick &amp; Keuleers (2019),
-		<a href="https://doi.org/10.3758/s13428-018-1077-9" style="color: var(--accent);">Word
-		prevalence norms for 62,000 English lemmas</a>, data from
-		<a href="https://osf.io/g4xrt/" style="color: var(--accent);">osf.io/g4xrt</a>,
-		licensed <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" style="color: var(--accent);">CC
-		BY-NC-SA 4.0</a> — as is the adapted dataset embedded in this page.
+	<p class="pool-meta">
+		Progress and the imported word list live in this browser’s localStorage — use
+		export/import to move progress between devices.
 	</p>
 </main>
 
+<input type="file" id="pool-file" accept=".txt,.csv,.tsv,text/plain,text/csv,text/tab-separated-values" hidden>
+<div id="toast" role="status" aria-live="polite"></div>
+
 <script>
-const DATA = `/*__DATA__*/`;
 /*__LOGIC__*/
 /*__APP__*/
 </script>

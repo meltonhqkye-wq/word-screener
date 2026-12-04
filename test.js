@@ -3,11 +3,16 @@ const assert = require('node:assert');
 const {
 	BAND_PRIOR,
 	PRIOR_STRENGTH,
+	DEFAULT_ZIPF,
 	bandOf,
-	parseData,
+	makePool,
+	parseWordList,
 	bandPUnknown,
 	pickNext,
 } = require('./src/logic.js');
+
+// parseData is the test-side shorthand for "word zipf" text -> runtime pool.
+const parseData = (text) => makePool(parseWordList(text).entries);
 
 // --- bands ---
 assert.equal(bandOf(1.3), 0);
@@ -17,13 +22,85 @@ assert.equal(bandOf(4.99), 6);
 assert.equal(bandOf(5), 7);
 assert.equal(bandOf(7.6), 7);
 
-// --- parseData ---
-const words = parseData('alpha 7.0\nbeta 4.0\nitty-bitty 1.3');
+// --- parseWordList: plain whitespace format ---
+let words = parseData('alpha 7.0\nbeta 4.0\nitty-bitty 1.3');
 assert.equal(words.length, 3);
 assert.equal(words[2].word, 'itty-bitty'); // hyphens survive parsing
 assert.ok(Math.abs(words[1].fw - 1e5) < 1e-9); // fw = 10^(zipf * 1.25)
 assert.equal(words[0].band, 7);
 assert.equal(words[2].band, 0);
+
+// --- parseWordList: one word per line, no frequency ---
+let r = parseWordList('abandon\nresilient\nserendipity');
+assert.equal(r.entries.length, 3);
+assert.equal(r.withFreq, 0);
+assert.equal(r.entries[0].zipf, null);
+words = makePool(r.entries);
+assert.equal(words[0].zipf, DEFAULT_ZIPF);
+assert.equal(words[0].hasFreq, false);
+
+// --- parseWordList: CSV with frequency ---
+r = parseWordList('abandon,2.3\nresilient,3.1');
+assert.equal(r.withFreq, 2);
+assert.equal(r.entries[0].word, 'abandon');
+assert.equal(r.entries[0].zipf, 2.3);
+
+// --- parseWordList: upstream words.csv layout (word,pknown,zipf) ---
+// pknown (0.95) must not be mistaken for the frequency.
+r = parseWordList('abandon,0.95,2.3\nresilient,0.91,3.1');
+assert.equal(r.withFreq, 2);
+assert.equal(r.entries[0].word, 'abandon');
+assert.equal(r.entries[0].zipf, 2.3);
+assert.equal(r.entries[1].zipf, 3.1);
+
+// --- parseWordList: tab separated ---
+r = parseWordList('abandon\t2.3\nresilient\t3.1');
+assert.equal(r.withFreq, 2);
+assert.equal(r.entries[1].word, 'resilient');
+assert.equal(r.entries[1].zipf, 3.1);
+
+// --- parseWordList: header row drives the mapping, any column order ---
+r = parseWordList('zipf,meaning,word\n2.3,to give up,abandon\n3.1,able to recover,resilient');
+assert.equal(r.entries.length, 2);
+assert.equal(r.entries[0].word, 'abandon');
+assert.equal(r.entries[0].zipf, 2.3);
+assert.equal(r.entries[1].word, 'resilient');
+
+// header named "word" but no frequency column -> no frequency, and the header
+// line itself is not ingested as a word
+r = parseWordList('word,meaning\nabandon,to give up');
+assert.equal(r.entries.length, 1);
+assert.equal(r.entries[0].word, 'abandon');
+assert.equal(r.withFreq, 0);
+
+// --- parseWordList: a word that looks like a header is kept when it's alone ---
+r = parseWordList('term\ndatum');
+assert.equal(r.entries.length, 2);
+assert.equal(r.entries[0].word, 'term');
+
+// --- parseWordList: multi-word entries keep their space ---
+r = parseWordList('ice cream,3.4\nice cream 3.4');
+assert.equal(r.entries.length, 1); // second is a duplicate after lowercasing
+assert.equal(r.entries[0].word, 'ice cream');
+assert.equal(r.entries[0].zipf, 3.4);
+
+// --- parseWordList: comments, blanks, duplicates, junk ---
+r = parseWordList('# my list\n\nabandon\n  abandon  \nABANDON\nok 4\nhello world this is a sentence that should be skipped');
+assert.equal(r.entries.length, 2); // abandon, ok
+assert.equal(r.entries[0].word, 'abandon');
+assert.ok(r.skipped >= 3); // dupes + the sentence
+
+// --- parseWordList: CJK ---
+// Words and idioms pass; a pasted paragraph (no spaces, one token) does not.
+r = parseWordList('踌躇\n氤氲\n旖旎\n一箭双雕\n这是一个很长的句子应该被跳过因为词表不该有句子');
+assert.equal(r.entries.length, 4);
+assert.equal(r.entries[0].word, '踌躇');
+assert.equal(r.skipped, 1);
+
+// --- parseWordList: BOM and CRLF ---
+r = parseWordList('\uFEFFabandon,2.3\r\nresilient,3.1\r\n');
+assert.equal(r.entries.length, 2);
+assert.equal(r.entries[0].word, 'abandon');
 
 // --- bandPUnknown ---
 // cold start: exactly the prior
@@ -71,8 +148,9 @@ assert.equal(pickNext(ab, known30, () => 0.6).word, 'bb');
 // --- pickNext: decided words are skipped, exhausted pool returns null ---
 assert.equal(pickNext(ac, { aaa: { s: 'known' } }, () => 0).word, 'ccc');
 assert.equal(pickNext(ac, { aaa: { s: 'known' }, ccc: { s: 'unknown' } }, () => 0), null);
+assert.equal(pickNext(makePool([]), {}, () => 0), null); // empty pool must not throw
 
-// --- pool words colliding with Object.prototype ("constructor" is in the pool) ---
+// --- pool words colliding with Object.prototype ("constructor" is a real word) ---
 const proto = parseData('constructor 1.8\nzzz 1.3');
 p = bandPUnknown(proto, {});
 BAND_PRIOR.forEach((p0, b) => assert.ok(Math.abs(p[b] - p0) < 1e-12, `band ${b}: phantom answer`));
