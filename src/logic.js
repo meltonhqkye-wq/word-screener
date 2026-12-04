@@ -42,8 +42,8 @@ function decisionOf(decisions, word) {
 
 // ---------- pool ----------
 
-// entries: [{ word: string, zipf: number | null }] -> runtime pool with the
-// derived band and draw weight.
+// entries: [{ word: string, zipf: number | null, def?: string }] -> runtime
+// pool with the derived band and draw weight.
 function makePool(entries) {
 	return entries.map((e) => {
 		const hasFreq = typeof e.zipf === 'number' && Number.isFinite(e.zipf);
@@ -52,6 +52,7 @@ function makePool(entries) {
 			word: e.word,
 			zipf,
 			hasFreq,
+			def: typeof e.def === 'string' ? e.def : '',
 			band: bandOf(zipf),
 			fw: Math.pow(10, zipf * FREQ_EXP),
 		};
@@ -62,6 +63,11 @@ function makePool(entries) {
 
 const WORD_HEADER = /^(word|words|lemma|term|entry|entries|spelling|单词|词汇|词条)$/i;
 const FREQ_HEADER = /(zipf|freq|frequen|count|frequency|词频|频率)/i;
+const DEF_HEADER =
+	/^(meaning|meanings|definition|definitions|def|gloss|translation|explanation|note|含义|释义|解释|词义|意思|中文|中文释义|翻译|注释)$/i;
+// Definitions are shown as-is; a hard cap keeps a pasted article from being
+// stored 30,000 times over and blowing the localStorage quota.
+const MAX_DEF_LEN = 300;
 // Letters (any script), combining marks, digits and the punctuation words
 // actually use — but at least one letter, so bare numbers are not words.
 // Anything else (sentences, markup) is skipped and counted.
@@ -71,6 +77,7 @@ const MAX_WORD_LEN = 60;
 // Chinese/Japanese/Korean prose has no spaces, so a pasted paragraph arrives as
 // a single token. Real words and idioms are short; anything longer is dropped.
 const CJK_ONLY = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]+$/u;
+const CJK_ANY = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 const MAX_CJK_LEN = 10;
 
 // Plain decimal only: "4", "4.2", "-1". Rejects "4%", "1,000", "7 days".
@@ -123,9 +130,30 @@ function detectSep(lines) {
 	return null; // whitespace-separated
 }
 
+// A list without a header row gives no column names, so the meaning has to be
+// guessed: skip the word cell and anything numeric (frequencies, pknown, raw
+// counts), then prefer the longest remaining cell, and any CJK cell over a
+// Latin one — that keeps a "n." or "B2" column from being taken as the meaning.
+function pickMeaning(cells, wordCol, defCol) {
+	let best = '';
+	let score = -1;
+	for (let c = 0; c < cells.length; c++) {
+		if (c === wordCol || c === defCol) continue;
+		const v = cells[c];
+		if (!v || isNumeric(v)) continue;
+		const s = v.length + (CJK_ANY.test(v) ? 1000 : 0);
+		if (s > score) {
+			score = s;
+			best = v;
+		}
+	}
+	return best;
+}
+
 // Accepts, per line: "word", "word, zipf", "word zipf", "word, pknown, zipf"
-// (the upstream words.csv layout) and any of those with a header row naming the
-// columns. Returns the entries plus counters for the import summary.
+// (the upstream words.csv layout), any of those with a meaning column, and any
+// of those with a header row naming the columns. Returns the entries plus
+// counters for the import summary.
 function parseWordList(text) {
 	const lines = String(text)
 		.replace(/^\uFEFF/, '')
@@ -142,6 +170,7 @@ function parseWordList(text) {
 	let start = 0;
 	let wordCol = 0;
 	let freqCol = -1;
+	let defCol = -1;
 
 	// A header row must have more than one cell: in a single-column list the
 	// first line is a word, and words like "term" or "entry" are real entries.
@@ -150,9 +179,17 @@ function parseWordList(text) {
 		if (cells.length > 1) {
 			const wi = cells.findIndex((c) => WORD_HEADER.test(c));
 			const fi = cells.findIndex((c) => FREQ_HEADER.test(c));
-			if (wi >= 0 || fi >= 0) {
+			const di = cells.findIndex((c) => DEF_HEADER.test(c));
+			if (wi >= 0 || fi >= 0 || di >= 0) {
 				if (wi >= 0) wordCol = wi;
+				else {
+					// No column named "word": take the first one that is neither the
+					// frequency nor the meaning, rather than blindly assuming column 0.
+					const rest = cells.findIndex((_, i) => i !== fi && i !== di);
+					wordCol = rest >= 0 ? rest : 0;
+				}
 				freqCol = fi;
+				defCol = di;
 				start = 1;
 			}
 		}
@@ -162,6 +199,7 @@ function parseWordList(text) {
 		const line = lines[i];
 		let word = '';
 		let zipf = null;
+		let def = '';
 
 		const cells = sep ? splitDelimited(line, sep).map(cleanCell) : null;
 		if (cells && cells.length > Math.max(1, wordCol)) {
@@ -180,6 +218,7 @@ function parseWordList(text) {
 					}
 				}
 			}
+			def = defCol >= 0 ? (cells[defCol] || '').trim() : pickMeaning(cells, wordCol, freqCol);
 		} else {
 			// Whitespace line (or a single-column file): a trailing number is the
 			// frequency, everything before it is the word — so "ice cream 4.2"
@@ -189,6 +228,17 @@ function parseWordList(text) {
 			if (toks.length > 1 && isNumeric(last) && Number(last) >= 1 && Number(last) <= 8) {
 				zipf = Number(last);
 				word = toks.slice(0, -1).join(' ');
+			} else if (CJK_ANY.test(line) && line.search(CJK_ANY) > 0) {
+				// "abandon 放弃" / "give up 放弃": the shift into CJK marks the start
+				// of the translation, so "give up" survives as one entry.
+				const at = line.search(CJK_ANY);
+				word = line.slice(0, at);
+				def = line.slice(at);
+			} else if (CJK_ANY.test(line) && line.includes(' ')) {
+				// "踌躇 犹豫不决": CJK head, so the first space is the split point.
+				const sp = line.search(/\s/);
+				word = line.slice(0, sp);
+				def = line.slice(sp + 1);
 			} else {
 				word = line;
 			}
@@ -207,6 +257,10 @@ function parseWordList(text) {
 		}
 		if (zipf !== null && (zipf < 1 || zipf > 8)) zipf = null;
 
+		def = def.replace(/\s+/g, ' ').trim();
+		if (def.length > MAX_DEF_LEN) def = def.slice(0, MAX_DEF_LEN).trim() + '…';
+		if (def.toLowerCase() === word.toLowerCase()) def = '';
+
 		const key = word.toLowerCase();
 		if (seen.has(key)) {
 			skipped++;
@@ -214,7 +268,9 @@ function parseWordList(text) {
 		}
 		seen.add(key);
 		if (zipf !== null) withFreq++;
-		entries.push({ word, zipf });
+		const entry = { word, zipf };
+		if (def) entry.def = def; // omitted when empty, so huge lists stay small
+		entries.push(entry);
 	}
 
 	return { entries, skipped, withFreq };

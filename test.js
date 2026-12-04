@@ -72,6 +72,54 @@ r = parseWordList('word,meaning\nabandon,to give up');
 assert.equal(r.entries.length, 1);
 assert.equal(r.entries[0].word, 'abandon');
 assert.equal(r.withFreq, 0);
+assert.equal(r.entries[0].def, 'to give up');
+
+// --- meanings come from the list (no network lookup anywhere) ---
+// header-driven, any column order
+r = parseWordList('zipf,释义,word\n2.3,放弃；抛弃,abandon\n3.1,有弹性的,resilient');
+assert.equal(r.entries[0].word, 'abandon');
+assert.equal(r.entries[0].zipf, 2.3);
+assert.equal(r.entries[0].def, '放弃；抛弃');
+assert.equal(r.entries[1].def, '有弹性的');
+
+// no header, two columns: word + meaning
+r = parseWordList('abandon,放弃；抛弃\nresilient,有弹性的');
+assert.equal(r.entries[0].def, '放弃；抛弃');
+assert.equal(r.entries[0].zipf, null);
+
+// no header, with a part-of-speech column: the longer CJK cell wins over "n."
+r = parseWordList('abandon,n.,放弃；抛弃');
+assert.equal(r.entries[0].word, 'abandon');
+assert.equal(r.entries[0].def, '放弃；抛弃');
+
+// upstream word,pknown,zipf layout must not invent a meaning out of numbers
+r = parseWordList('abandon,0.95,2.3');
+assert.equal(r.entries[0].def, undefined);
+
+// whitespace: the script change marks where the translation begins
+r = parseWordList('abandon 放弃\ngive up 放弃\nice cream');
+assert.equal(r.entries.length, 3);
+assert.equal(r.entries[0].word, 'abandon');
+assert.equal(r.entries[0].def, '放弃');
+assert.equal(r.entries[1].word, 'give up'); // multi-word entry survives
+assert.equal(r.entries[1].def, '放弃');
+assert.equal(r.entries[2].word, 'ice cream'); // no CJK -> no split
+assert.equal(r.entries[2].def, undefined);
+
+// CJK head: the first space is the split point
+r = parseWordList('踌躇 犹豫不决');
+assert.equal(r.entries[0].word, '踌躇');
+assert.equal(r.entries[0].def, '犹豫不决');
+
+// a meaning identical to the word is dropped; long cells are capped
+r = parseWordList('abandon,abandon\nfloccinaucinihilipilification,' + 'x'.repeat(400));
+assert.equal(r.entries[0].def, undefined);
+assert.ok(r.entries[1].def.length <= 301);
+
+// makePool carries the meaning through; absent means empty string
+const defs = parseData('abandon,放弃\nresilient');
+assert.equal(defs[0].def, '放弃');
+assert.equal(defs[1].def, '');
 
 // --- parseWordList: a word that looks like a header is kept when it's alone ---
 r = parseWordList('term\ndatum');

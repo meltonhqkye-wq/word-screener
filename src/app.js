@@ -17,7 +17,6 @@ let state = loadState();
 let current = null;
 const seenMeaning = new Set(); // words whose meaning was revealed this session
 const undoStack = [];
-const defCache = new Map();
 
 function loadState() {
 	try {
@@ -53,6 +52,17 @@ function setPool(p) {
 	byWord = new Map(words.map((w) => [w.word, w]));
 }
 
+// Returns false instead of throwing when the quota is exceeded, so the caller
+// can decide what to give up (definitions first, then the import itself).
+function storePool(p) {
+	try {
+		localStorage.setItem(POOL_KEY, JSON.stringify(p));
+		return true;
+	} catch (e) {
+		return false;
+	}
+}
+
 function importWordList(file) {
 	file.text().then((text) => {
 		const { entries, skipped, withFreq } = parseWordList(text);
@@ -68,9 +78,21 @@ function importWordList(file) {
 		for (const e of entries) if (decisionOf(state.decisions, e.word)) carried++;
 
 		const p = { name: file.name, at: Date.now(), entries };
-		try {
-			localStorage.setItem(POOL_KEY, JSON.stringify(p));
-		} catch (e) {
+		const hadDefs = entries.some((e) => e.def);
+		let saved = storePool(p);
+		if (!saved && hadDefs) {
+			// Definitions are the bulkiest part of the pool. Screening still works
+			// without them, so drop them rather than refusing the whole list.
+			p.entries = entries.map(({ word, zipf }) => ({ word, zipf }));
+			saved = storePool(p);
+			if (saved) {
+				alert(
+					`“${file.name}”太大，释义没能存进浏览器（单词已载入）。\n\n` +
+						'想看释义的话，把词表拆小一点再导入。'
+				);
+			}
+		}
+		if (!saved) {
 			alert(
 				`“${file.name}”超出了浏览器存储上限（${entries.length.toLocaleString()} 个词）。\n\n` +
 					'请换一份更小的词表，或者拆成几份导入。'
@@ -87,6 +109,7 @@ function importWordList(file) {
 
 		let msg = `已载入 ${entries.length.toLocaleString()} 个词`;
 		if (!withFreq) msg += ' · 无词频数据，顺序随机';
+		if (!p.entries.some((e) => e.def)) msg += ' · 无释义列';
 		if (skipped) msg += ` · 跳过 ${skipped.toLocaleString()} 行`;
 		if (carried) msg += ` · 匹配到 ${carried.toLocaleString()} 条已有记录`;
 		toast(msg);
@@ -142,54 +165,24 @@ function undo() {
 	if (seenMeaning.has(w)) reveal(); // the meaning was already shown — keep it honest
 }
 
-async function reveal() {
+// The meaning is whatever the imported list says — no request leaves the page,
+// so this works offline and what you see is exactly your own word list.
+function reveal() {
 	if (!current) return;
 	const word = current.word;
 	seenMeaning.add(word);
+	const entry = byWord.get(word);
+	const def = (entry && entry.def) || '';
 	const panel = $('definition');
 	panel.hidden = false;
-	panel.innerHTML =
-		lookupLinks(word) + '<p class="defs" id="defs">正在获取释义…</p>';
-	const defs = await fetchDefs(word);
-	if (!current || current.word !== word) return; // user moved on meanwhile
-	$('defs').innerHTML = defs === null
-		? '没找到释义 —— 用上面的链接查一下。'
-		: defs.map((d) => `<b>${d.pos}</b> ${escapeHtml(d.def)}`).join('<br>');
+	panel.innerHTML = `<p class="defs">${def ? escapeHtml(def) : missingDefHint(word)}</p>`;
 }
 
-function lookupLinks(word) {
-	const w = encodeURIComponent(word);
-	return `<p class="links">
-		<a href="https://www.dict.cc/?s=${w}" target="_blank" rel="noopener">dict.cc</a>
-		<a href="https://en.wiktionary.org/wiki/${w}" target="_blank" rel="noopener">Wiktionary</a>
-	</p>`;
-}
-
-async function fetchDefs(word) {
-	if (defCache.has(word)) return defCache.get(word);
-	let result = null;
-	try {
-		const res = await fetch(
-			'https://api.dictionaryapi.dev/api/v2/entries/en/' + encodeURIComponent(word)
-		);
-		if (res.ok) {
-			const data = await res.json();
-			const out = [];
-			for (const entry of data) {
-				for (const m of entry.meanings || []) {
-					const def = m.definitions && m.definitions[0] && m.definitions[0].definition;
-					if (def) out.push({ pos: m.partOfSpeech || '', def });
-					if (out.length >= 4) break;
-				}
-				if (out.length >= 4) break;
-			}
-			if (out.length) result = out;
-		}
-	} catch (e) {
-		/* offline or CORS trouble: links remain */
+function missingDefHint(word) {
+	if (!words.some((w) => w.def)) {
+		return '这份词表没有释义列 —— 加上一列释义（列名写 meaning 或 释义）重新导入就会显示了。';
 	}
-	defCache.set(word, result);
-	return result;
+	return `这份词表里没有「${escapeHtml(word)}」的释义。`;
 }
 
 function escapeHtml(s) {
@@ -223,7 +216,9 @@ function renderCollected() {
 	$('collected-list').innerHTML = list
 		.map(
 			(w) => `<li>
-				<span class="w">${escapeHtml(w.word)}</span>
+				<span class="w">${escapeHtml(w.word)}${
+					w.def ? `<span class="m">${escapeHtml(w.def)}</span>` : ''
+				}</span>
 				${w.hasFreq ? `<span class="zipf" title="Zipf 词频">${w.zipf.toFixed(1)}</span>` : ''}
 				${state.decisions[w.word].r ? '<span class="peeked" title="作答前看过释义">○</span>' : ''}
 				<button class="small" data-transfer="${escapeHtml(w.word)}">✓ 已导出</button>
@@ -279,7 +274,8 @@ function renderStats() {
 	$('pool-info').textContent = total
 		? `${total.toLocaleString()} 个词` +
 		  (pool && pool.name ? ` · 来自 ${pool.name}` : '') +
-		  (anyFreq ? '' : ' · 无词频数据')
+		  (anyFreq ? '' : ' · 无词频数据') +
+		  (words.some((w) => w.def) ? '' : ' · 无释义')
 		: '还没有导入词表。支持纯文本或 CSV/TSV，每行一个词。';
 
 	// share of running-text word occurrences covered by decided words

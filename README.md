@@ -35,6 +35,7 @@ Supported input — UTF-8, one entry per line; blank lines and lines starting wi
 | `abandon` | just the word |
 | `abandon,2.3` or `abandon 2.3` | word + [Zipf](#draw-order) frequency |
 | `abandon,0.95,2.3` | word, prevalence, Zipf (the layout of the original `words.csv`) |
+| `abandon,放弃；抛弃` | word + meaning |
 | `word,zipf,meaning` | any column order, provided the first line names the columns |
 
 Comma, semicolon and tab are all detected. A trailing number is only read as a
@@ -43,9 +44,17 @@ values or raw counts is not mistaken for one. Duplicate words are dropped
 (case-insensitively, first spelling wins), and lines that clearly aren't words —
 pasted sentences, stray numbers — are skipped and counted in the import summary.
 
+The meaning column is optional but easy to add: name it `meaning`, `definition`,
+`释义`, `词义`, `中文` or similar. Without a header the parser guesses — it skips
+the word cell and anything numeric, then prefers the longest remaining cell and
+any cell containing Chinese over a Latin one, so a part-of-speech column like
+`n.` doesn't get picked instead of the translation. Space-separated lists work
+too: in `abandon 放弃` and `give up 放弃` the shift into Chinese marks where the
+translation starts, while `ice cream` stays a single entry.
+
 Words without frequency data are all treated as Zipf 4, which makes the draw
 order random rather than frequency-aware. The Data tab says so when that is the
-case.
+case, and says so again when the list carries no meanings.
 
 ### Data storage
 
@@ -90,13 +99,14 @@ Zipf is a log scale: `zipf = log10(occurrences per billion words)`, so Zipf 4
 means roughly 10 occurrences per million words (everyday vocabulary) and Zipf 2
 means 0.1 per million (rare).
 
-### Meaning lookup
+### Meanings
 
-"Show meaning" fetches English definitions from the free
-[dictionaryapi.dev](https://dictionaryapi.dev). If the lookup fails or the word
-is missing there, the panel still offers dict.cc and Wiktionary links. Words
-whose meaning was revealed before deciding are flagged in the stored rating. Do
-with that information whatever you want.
+"Show meaning" shows the meaning from the imported word list — the app makes no
+network requests at all, so it works offline and what you see is exactly what
+your list says. If the list has no meaning column, the panel says so instead of
+leaving you with a blank card. Words whose meaning was revealed before deciding
+are flagged in the stored rating; the Collected tab shows the meaning next to
+each word and marks those too. Do with that information whatever you want.
 
 ### Storage format
 
@@ -124,11 +134,17 @@ The imported pool lives under `word-screener-pool-v1`:
 {
   "name": "my-words.csv",
   "at": 1783876909129,
-  "entries": [{ "word": "apron", "zipf": 2.1 }, { "word": "arbour", "zipf": null }]
+  "entries": [
+    { "word": "apron", "zipf": 2.1, "def": "围裙" },
+    { "word": "arbour", "zipf": null }
+  ]
 }
 ```
 
-`zipf: null` means the word had no frequency data and falls back to Zipf 4.
+`zipf: null` means the word had no frequency data and falls back to Zipf 4, and
+`def` is omitted when the list supplied no meaning. Meanings are the bulk of the
+stored JSON: if a large list would blow the localStorage quota, the import keeps
+the words and drops the meanings (with a warning) rather than failing outright.
 Ratings for words that are no longer in the pool are kept: they still show up in
 the Collected tab, and reappear in screening if you import that word again.
 

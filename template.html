@@ -55,8 +55,7 @@
 	}
 	#empty button:hover { background: var(--accent); color: var(--card); }
 	#definition { margin-top: 1.25rem; font-size: 0.95rem; text-align: center; max-width: 34rem; user-select: text; }
-	#definition .links a { color: var(--accent); margin: 0 0.5rem; }
-	#definition .defs { color: var(--muted); line-height: 1.6; }
+	#definition .defs { color: var(--text); line-height: 1.7; }
 	#controls { display: flex; gap: 0.75rem; margin-top: 1.25rem; }
 	#controls[hidden], #secondary[hidden] { display: none; }
 	#controls button {
@@ -85,6 +84,10 @@
 		border-bottom: 1px solid var(--border);
 	}
 	ul.words .w { flex: 1; font-weight: 500; }
+	ul.words .w .m {
+		display: block; color: var(--muted); font-size: 0.8rem; font-weight: 400;
+		line-height: 1.45; margin-top: 0.15rem;
+	}
 	ul.words .zipf { color: var(--muted); font-size: 0.8rem; }
 	ul.words .peeked { color: var(--accent); }
 	details { margin-bottom: 2rem; }
@@ -129,7 +132,7 @@
 			<p class="empty-title">还没有词表</p>
 			<p class="empty-sub">
 				导入一份词表就可以开始了。支持纯文本、CSV 或 TSV，每行一个词；
-				也可以直接把文件拖到这个页面上。
+				词表里带一列释义的话，点「看释义」就会显示它。也可以直接把文件拖到这个页面上。
 			</p>
 			<button type="button" id="btn-import-empty">选择词表文件…</button>
 		</div>
@@ -179,12 +182,18 @@
 			<code>abandon</code> —— 只有单词<br>
 			<code>abandon,2.3</code> 或 <code>abandon 2.3</code> —— 单词加 Zipf 词频<br>
 			<code>abandon,0.95,2.3</code> —— 单词、认知率、Zipf<br>
+			<code>abandon,放弃；抛弃</code> —— 单词加释义<br>
 			<code>word,zipf,meaning</code> —— 列序随意，只要第一行写了列名
 		</p>
 		<p class="pool-meta">
 			只有落在 1–8 区间、看起来像 Zipf 分的值才会被当成词频，认知率（0–1）和原始计数
 			不会被误读。没有词频的词统一按 Zipf 4 处理，抽词顺序就退化为随机。
 			重复的词只保留第一次出现的写法。
+		</p>
+		<p class="pool-meta">
+			释义列会被直接显示，<b>全程不联网</b>；词表里没写释义，就没有释义可看。
+			列名可以写 <code>meaning</code>、<code>definition</code>、<code>释义</code>、
+			<code>词义</code> 等；不写表头时，会挑出最像释义的那一列（优先含中文、较长的单元格）。
 		</p>
 	</details>
 

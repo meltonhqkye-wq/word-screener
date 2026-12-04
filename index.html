@@ -55,8 +55,7 @@
 	}
 	#empty button:hover { background: var(--accent); color: var(--card); }
 	#definition { margin-top: 1.25rem; font-size: 0.95rem; text-align: center; max-width: 34rem; user-select: text; }
-	#definition .links a { color: var(--accent); margin: 0 0.5rem; }
-	#definition .defs { color: var(--muted); line-height: 1.6; }
+	#definition .defs { color: var(--text); line-height: 1.7; }
 	#controls { display: flex; gap: 0.75rem; margin-top: 1.25rem; }
 	#controls[hidden], #secondary[hidden] { display: none; }
 	#controls button {
@@ -85,6 +84,10 @@
 		border-bottom: 1px solid var(--border);
 	}
 	ul.words .w { flex: 1; font-weight: 500; }
+	ul.words .w .m {
+		display: block; color: var(--muted); font-size: 0.8rem; font-weight: 400;
+		line-height: 1.45; margin-top: 0.15rem;
+	}
 	ul.words .zipf { color: var(--muted); font-size: 0.8rem; }
 	ul.words .peeked { color: var(--accent); }
 	details { margin-bottom: 2rem; }
@@ -129,7 +132,7 @@
 			<p class="empty-title">还没有词表</p>
 			<p class="empty-sub">
 				导入一份词表就可以开始了。支持纯文本、CSV 或 TSV，每行一个词；
-				也可以直接把文件拖到这个页面上。
+				词表里带一列释义的话，点「看释义」就会显示它。也可以直接把文件拖到这个页面上。
 			</p>
 			<button type="button" id="btn-import-empty">选择词表文件…</button>
 		</div>
@@ -179,12 +182,18 @@
 			<code>abandon</code> —— 只有单词<br>
 			<code>abandon,2.3</code> 或 <code>abandon 2.3</code> —— 单词加 Zipf 词频<br>
 			<code>abandon,0.95,2.3</code> —— 单词、认知率、Zipf<br>
+			<code>abandon,放弃；抛弃</code> —— 单词加释义<br>
 			<code>word,zipf,meaning</code> —— 列序随意，只要第一行写了列名
 		</p>
 		<p class="pool-meta">
 			只有落在 1–8 区间、看起来像 Zipf 分的值才会被当成词频，认知率（0–1）和原始计数
 			不会被误读。没有词频的词统一按 Zipf 4 处理，抽词顺序就退化为随机。
 			重复的词只保留第一次出现的写法。
+		</p>
+		<p class="pool-meta">
+			释义列会被直接显示，<b>全程不联网</b>；词表里没写释义，就没有释义可看。
+			列名可以写 <code>meaning</code>、<code>definition</code>、<code>释义</code>、
+			<code>词义</code> 等；不写表头时，会挑出最像释义的那一列（优先含中文、较长的单元格）。
 		</p>
 	</details>
 
@@ -261,8 +270,8 @@ function decisionOf(decisions, word) {
 
 // ---------- pool ----------
 
-// entries: [{ word: string, zipf: number | null }] -> runtime pool with the
-// derived band and draw weight.
+// entries: [{ word: string, zipf: number | null, def?: string }] -> runtime
+// pool with the derived band and draw weight.
 function makePool(entries) {
 	return entries.map((e) => {
 		const hasFreq = typeof e.zipf === 'number' && Number.isFinite(e.zipf);
@@ -271,6 +280,7 @@ function makePool(entries) {
 			word: e.word,
 			zipf,
 			hasFreq,
+			def: typeof e.def === 'string' ? e.def : '',
 			band: bandOf(zipf),
 			fw: Math.pow(10, zipf * FREQ_EXP),
 		};
@@ -281,6 +291,11 @@ function makePool(entries) {
 
 const WORD_HEADER = /^(word|words|lemma|term|entry|entries|spelling|单词|词汇|词条)$/i;
 const FREQ_HEADER = /(zipf|freq|frequen|count|frequency|词频|频率)/i;
+const DEF_HEADER =
+	/^(meaning|meanings|definition|definitions|def|gloss|translation|explanation|note|含义|释义|解释|词义|意思|中文|中文释义|翻译|注释)$/i;
+// Definitions are shown as-is; a hard cap keeps a pasted article from being
+// stored 30,000 times over and blowing the localStorage quota.
+const MAX_DEF_LEN = 300;
 // Letters (any script), combining marks, digits and the punctuation words
 // actually use — but at least one letter, so bare numbers are not words.
 // Anything else (sentences, markup) is skipped and counted.
@@ -290,6 +305,7 @@ const MAX_WORD_LEN = 60;
 // Chinese/Japanese/Korean prose has no spaces, so a pasted paragraph arrives as
 // a single token. Real words and idioms are short; anything longer is dropped.
 const CJK_ONLY = /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]+$/u;
+const CJK_ANY = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 const MAX_CJK_LEN = 10;
 
 // Plain decimal only: "4", "4.2", "-1". Rejects "4%", "1,000", "7 days".
@@ -342,9 +358,30 @@ function detectSep(lines) {
 	return null; // whitespace-separated
 }
 
+// A list without a header row gives no column names, so the meaning has to be
+// guessed: skip the word cell and anything numeric (frequencies, pknown, raw
+// counts), then prefer the longest remaining cell, and any CJK cell over a
+// Latin one — that keeps a "n." or "B2" column from being taken as the meaning.
+function pickMeaning(cells, wordCol, defCol) {
+	let best = '';
+	let score = -1;
+	for (let c = 0; c < cells.length; c++) {
+		if (c === wordCol || c === defCol) continue;
+		const v = cells[c];
+		if (!v || isNumeric(v)) continue;
+		const s = v.length + (CJK_ANY.test(v) ? 1000 : 0);
+		if (s > score) {
+			score = s;
+			best = v;
+		}
+	}
+	return best;
+}
+
 // Accepts, per line: "word", "word, zipf", "word zipf", "word, pknown, zipf"
-// (the upstream words.csv layout) and any of those with a header row naming the
-// columns. Returns the entries plus counters for the import summary.
+// (the upstream words.csv layout), any of those with a meaning column, and any
+// of those with a header row naming the columns. Returns the entries plus
+// counters for the import summary.
 function parseWordList(text) {
 	const lines = String(text)
 		.replace(/^\uFEFF/, '')
@@ -361,6 +398,7 @@ function parseWordList(text) {
 	let start = 0;
 	let wordCol = 0;
 	let freqCol = -1;
+	let defCol = -1;
 
 	// A header row must have more than one cell: in a single-column list the
 	// first line is a word, and words like "term" or "entry" are real entries.
@@ -369,9 +407,17 @@ function parseWordList(text) {
 		if (cells.length > 1) {
 			const wi = cells.findIndex((c) => WORD_HEADER.test(c));
 			const fi = cells.findIndex((c) => FREQ_HEADER.test(c));
-			if (wi >= 0 || fi >= 0) {
+			const di = cells.findIndex((c) => DEF_HEADER.test(c));
+			if (wi >= 0 || fi >= 0 || di >= 0) {
 				if (wi >= 0) wordCol = wi;
+				else {
+					// No column named "word": take the first one that is neither the
+					// frequency nor the meaning, rather than blindly assuming column 0.
+					const rest = cells.findIndex((_, i) => i !== fi && i !== di);
+					wordCol = rest >= 0 ? rest : 0;
+				}
 				freqCol = fi;
+				defCol = di;
 				start = 1;
 			}
 		}
@@ -381,6 +427,7 @@ function parseWordList(text) {
 		const line = lines[i];
 		let word = '';
 		let zipf = null;
+		let def = '';
 
 		const cells = sep ? splitDelimited(line, sep).map(cleanCell) : null;
 		if (cells && cells.length > Math.max(1, wordCol)) {
@@ -399,6 +446,7 @@ function parseWordList(text) {
 					}
 				}
 			}
+			def = defCol >= 0 ? (cells[defCol] || '').trim() : pickMeaning(cells, wordCol, freqCol);
 		} else {
 			// Whitespace line (or a single-column file): a trailing number is the
 			// frequency, everything before it is the word — so "ice cream 4.2"
@@ -408,6 +456,17 @@ function parseWordList(text) {
 			if (toks.length > 1 && isNumeric(last) && Number(last) >= 1 && Number(last) <= 8) {
 				zipf = Number(last);
 				word = toks.slice(0, -1).join(' ');
+			} else if (CJK_ANY.test(line) && line.search(CJK_ANY) > 0) {
+				// "abandon 放弃" / "give up 放弃": the shift into CJK marks the start
+				// of the translation, so "give up" survives as one entry.
+				const at = line.search(CJK_ANY);
+				word = line.slice(0, at);
+				def = line.slice(at);
+			} else if (CJK_ANY.test(line) && line.includes(' ')) {
+				// "踌躇 犹豫不决": CJK head, so the first space is the split point.
+				const sp = line.search(/\s/);
+				word = line.slice(0, sp);
+				def = line.slice(sp + 1);
 			} else {
 				word = line;
 			}
@@ -426,6 +485,10 @@ function parseWordList(text) {
 		}
 		if (zipf !== null && (zipf < 1 || zipf > 8)) zipf = null;
 
+		def = def.replace(/\s+/g, ' ').trim();
+		if (def.length > MAX_DEF_LEN) def = def.slice(0, MAX_DEF_LEN).trim() + '…';
+		if (def.toLowerCase() === word.toLowerCase()) def = '';
+
 		const key = word.toLowerCase();
 		if (seen.has(key)) {
 			skipped++;
@@ -433,7 +496,9 @@ function parseWordList(text) {
 		}
 		seen.add(key);
 		if (zipf !== null) withFreq++;
-		entries.push({ word, zipf });
+		const entry = { word, zipf };
+		if (def) entry.def = def; // omitted when empty, so huge lists stay small
+		entries.push(entry);
 	}
 
 	return { entries, skipped, withFreq };
@@ -511,7 +576,6 @@ let state = loadState();
 let current = null;
 const seenMeaning = new Set(); // words whose meaning was revealed this session
 const undoStack = [];
-const defCache = new Map();
 
 function loadState() {
 	try {
@@ -547,6 +611,17 @@ function setPool(p) {
 	byWord = new Map(words.map((w) => [w.word, w]));
 }
 
+// Returns false instead of throwing when the quota is exceeded, so the caller
+// can decide what to give up (definitions first, then the import itself).
+function storePool(p) {
+	try {
+		localStorage.setItem(POOL_KEY, JSON.stringify(p));
+		return true;
+	} catch (e) {
+		return false;
+	}
+}
+
 function importWordList(file) {
 	file.text().then((text) => {
 		const { entries, skipped, withFreq } = parseWordList(text);
@@ -562,9 +637,21 @@ function importWordList(file) {
 		for (const e of entries) if (decisionOf(state.decisions, e.word)) carried++;
 
 		const p = { name: file.name, at: Date.now(), entries };
-		try {
-			localStorage.setItem(POOL_KEY, JSON.stringify(p));
-		} catch (e) {
+		const hadDefs = entries.some((e) => e.def);
+		let saved = storePool(p);
+		if (!saved && hadDefs) {
+			// Definitions are the bulkiest part of the pool. Screening still works
+			// without them, so drop them rather than refusing the whole list.
+			p.entries = entries.map(({ word, zipf }) => ({ word, zipf }));
+			saved = storePool(p);
+			if (saved) {
+				alert(
+					`“${file.name}”太大，释义没能存进浏览器（单词已载入）。\n\n` +
+						'想看释义的话，把词表拆小一点再导入。'
+				);
+			}
+		}
+		if (!saved) {
 			alert(
 				`“${file.name}”超出了浏览器存储上限（${entries.length.toLocaleString()} 个词）。\n\n` +
 					'请换一份更小的词表，或者拆成几份导入。'
@@ -581,6 +668,7 @@ function importWordList(file) {
 
 		let msg = `已载入 ${entries.length.toLocaleString()} 个词`;
 		if (!withFreq) msg += ' · 无词频数据，顺序随机';
+		if (!p.entries.some((e) => e.def)) msg += ' · 无释义列';
 		if (skipped) msg += ` · 跳过 ${skipped.toLocaleString()} 行`;
 		if (carried) msg += ` · 匹配到 ${carried.toLocaleString()} 条已有记录`;
 		toast(msg);
@@ -636,54 +724,24 @@ function undo() {
 	if (seenMeaning.has(w)) reveal(); // the meaning was already shown — keep it honest
 }
 
-async function reveal() {
+// The meaning is whatever the imported list says — no request leaves the page,
+// so this works offline and what you see is exactly your own word list.
+function reveal() {
 	if (!current) return;
 	const word = current.word;
 	seenMeaning.add(word);
+	const entry = byWord.get(word);
+	const def = (entry && entry.def) || '';
 	const panel = $('definition');
 	panel.hidden = false;
-	panel.innerHTML =
-		lookupLinks(word) + '<p class="defs" id="defs">正在获取释义…</p>';
-	const defs = await fetchDefs(word);
-	if (!current || current.word !== word) return; // user moved on meanwhile
-	$('defs').innerHTML = defs === null
-		? '没找到释义 —— 用上面的链接查一下。'
-		: defs.map((d) => `<b>${d.pos}</b> ${escapeHtml(d.def)}`).join('<br>');
+	panel.innerHTML = `<p class="defs">${def ? escapeHtml(def) : missingDefHint(word)}</p>`;
 }
 
-function lookupLinks(word) {
-	const w = encodeURIComponent(word);
-	return `<p class="links">
-		<a href="https://www.dict.cc/?s=${w}" target="_blank" rel="noopener">dict.cc</a>
-		<a href="https://en.wiktionary.org/wiki/${w}" target="_blank" rel="noopener">Wiktionary</a>
-	</p>`;
-}
-
-async function fetchDefs(word) {
-	if (defCache.has(word)) return defCache.get(word);
-	let result = null;
-	try {
-		const res = await fetch(
-			'https://api.dictionaryapi.dev/api/v2/entries/en/' + encodeURIComponent(word)
-		);
-		if (res.ok) {
-			const data = await res.json();
-			const out = [];
-			for (const entry of data) {
-				for (const m of entry.meanings || []) {
-					const def = m.definitions && m.definitions[0] && m.definitions[0].definition;
-					if (def) out.push({ pos: m.partOfSpeech || '', def });
-					if (out.length >= 4) break;
-				}
-				if (out.length >= 4) break;
-			}
-			if (out.length) result = out;
-		}
-	} catch (e) {
-		/* offline or CORS trouble: links remain */
+function missingDefHint(word) {
+	if (!words.some((w) => w.def)) {
+		return '这份词表没有释义列 —— 加上一列释义（列名写 meaning 或 释义）重新导入就会显示了。';
 	}
-	defCache.set(word, result);
-	return result;
+	return `这份词表里没有「${escapeHtml(word)}」的释义。`;
 }
 
 function escapeHtml(s) {
@@ -717,7 +775,9 @@ function renderCollected() {
 	$('collected-list').innerHTML = list
 		.map(
 			(w) => `<li>
-				<span class="w">${escapeHtml(w.word)}</span>
+				<span class="w">${escapeHtml(w.word)}${
+					w.def ? `<span class="m">${escapeHtml(w.def)}</span>` : ''
+				}</span>
 				${w.hasFreq ? `<span class="zipf" title="Zipf 词频">${w.zipf.toFixed(1)}</span>` : ''}
 				${state.decisions[w.word].r ? '<span class="peeked" title="作答前看过释义">○</span>' : ''}
 				<button class="small" data-transfer="${escapeHtml(w.word)}">✓ 已导出</button>
@@ -773,7 +833,8 @@ function renderStats() {
 	$('pool-info').textContent = total
 		? `${total.toLocaleString()} 个词` +
 		  (pool && pool.name ? ` · 来自 ${pool.name}` : '') +
-		  (anyFreq ? '' : ' · 无词频数据')
+		  (anyFreq ? '' : ' · 无词频数据') +
+		  (words.some((w) => w.def) ? '' : ' · 无释义')
 		: '还没有导入词表。支持纯文本或 CSV/TSV，每行一个词。';
 
 	// share of running-text word occurrences covered by decided words
