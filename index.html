@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Word Screener</title>
+<title>单词筛查</title>
 <style>
 	:root {
 		--bg: #f5f5f4; --card: #ffffff; --text: #1c1917; --muted: #78716c;
@@ -18,7 +18,9 @@
 	* { box-sizing: border-box; }
 	body {
 		margin: 0; background: var(--bg); color: var(--text);
-		font-family: system-ui, sans-serif; touch-action: manipulation;
+		font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC",
+			"Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+		touch-action: manipulation;
 	}
 	main, header { max-width: 640px; margin: 0 auto; padding: 0 1rem; }
 	header { display: flex; align-items: baseline; gap: 1rem; padding-top: 1rem; flex-wrap: wrap; }
@@ -43,7 +45,7 @@
 	#empty { text-align: center; }
 	#empty .empty-title { font-size: 1.15rem; font-weight: 600; margin: 0 0 0.5rem; }
 	#empty .empty-sub {
-		color: var(--muted); font-size: 0.9rem; line-height: 1.55;
+		color: var(--muted); font-size: 0.9rem; line-height: 1.7;
 		margin: 0 auto 1.1rem; max-width: 24rem;
 	}
 	#empty button {
@@ -54,7 +56,7 @@
 	#empty button:hover { background: var(--accent); color: var(--card); }
 	#definition { margin-top: 1.25rem; font-size: 0.95rem; text-align: center; max-width: 34rem; user-select: text; }
 	#definition .links a { color: var(--accent); margin: 0 0.5rem; }
-	#definition .defs { color: var(--muted); line-height: 1.5; }
+	#definition .defs { color: var(--muted); line-height: 1.6; }
 	#controls { display: flex; gap: 0.75rem; margin-top: 1.25rem; }
 	#controls[hidden], #secondary[hidden] { display: none; }
 	#controls button {
@@ -90,12 +92,12 @@
 	table#stats, table#bands { border-collapse: collapse; margin: 1.25rem 0; }
 	table#stats td, table#bands td, table#bands th { padding: 0.35rem 1.5rem 0.35rem 0; color: var(--muted); }
 	table#stats td:last-child, table#bands td:last-child { color: var(--text); }
-	table#bands th { text-align: left; font-weight: 600; }
+	table#bands th { text-align: left; font-weight: 600; white-space: nowrap; }
 	h2 { font-size: 1rem; margin: 1.5rem 0 0; }
 	.danger { border-color: var(--red) !important; color: var(--red) !important; }
 	label.filebtn { display: inline-block; }
 	label.filebtn input { display: none; }
-	.pool-meta { color: var(--muted); font-size: 0.85rem; line-height: 1.6; }
+	.pool-meta { color: var(--muted); font-size: 0.85rem; line-height: 1.7; }
 	code {
 		font-size: 0.85em; background: var(--bg); border: 1px solid var(--border);
 		border-radius: 0.25rem; padding: 0.05em 0.35em;
@@ -112,11 +114,11 @@
 </head>
 <body>
 <header>
-	<h1>Word Screener</h1>
+	<h1>单词筛查</h1>
 	<nav>
-		<button id="tab-screen" class="active">Screen</button>
-		<button id="tab-collected">Collected</button>
-		<button id="tab-data">Data</button>
+		<button id="tab-screen" class="active">筛查</button>
+		<button id="tab-collected">生词本</button>
+		<button id="tab-data">数据</button>
 	</nav>
 	<a class="github" href="https://github.com/Bastian/Word-Screener" target="_blank" rel="noopener">GitHub</a>
 </header>
@@ -124,37 +126,37 @@
 <main id="view-screen">
 	<div id="card">
 		<div id="empty" hidden>
-			<p class="empty-title">No word list loaded</p>
+			<p class="empty-title">还没有词表</p>
 			<p class="empty-sub">
-				Import a list of words to start screening. Plain text, CSV or TSV — one word
-				per line. You can also drop a file anywhere on this page.
+				导入一份词表就可以开始了。支持纯文本、CSV 或 TSV，每行一个词；
+				也可以直接把文件拖到这个页面上。
 			</p>
-			<button type="button" id="btn-import-empty">Import word list…</button>
+			<button type="button" id="btn-import-empty">选择词表文件…</button>
 		</div>
 		<div id="word"></div>
 		<div id="definition" hidden></div>
 	</div>
 	<div id="controls">
-		<button id="btn-unknown">✗ Don’t know<kbd>N</kbd></button>
-		<button id="btn-reveal">Meaning<kbd>Space</kbd></button>
-		<button id="btn-known">✓ Know it<kbd>J</kbd></button>
+		<button id="btn-unknown">✗ 不认识<kbd>N</kbd></button>
+		<button id="btn-reveal">看释义<kbd>空格</kbd></button>
+		<button id="btn-known">✓ 认识<kbd>J</kbd></button>
 	</div>
 	<div id="secondary">
-		<button id="btn-undo">Undo<kbd>Z</kbd></button>
-		<button id="btn-ignore">Ignore word<kbd>X</kbd></button>
+		<button id="btn-undo">撤销<kbd>Z</kbd></button>
+		<button id="btn-ignore">跳过<kbd>X</kbd></button>
 	</div>
 	<div id="progress"></div>
 </main>
 
 <main id="view-collected" hidden>
 	<div class="actions">
-		<button id="btn-copy">Copy all</button>
-		<button id="btn-transfer-all">Mark all as transferred</button>
+		<button id="btn-copy">全部复制</button>
+		<button id="btn-transfer-all">全部标记为已导出</button>
 	</div>
-	<p><b><span id="collected-count">0</span></b> unknown words, most frequent first — feed them to the card generator, then mark them as transferred.</p>
+	<p><b><span id="collected-count">0</span></b> 个生词，按词频从高到低排列 —— 导出到卡片工具后，把它们标记为已导出。</p>
 	<ul class="words" id="collected-list"></ul>
 	<details>
-		<summary>Transferred (<span id="transferred-count">0</span>)</summary>
+		<summary>已导出（<span id="transferred-count">0</span>）</summary>
 		<ul class="words" id="transferred-list"></ul>
 	</details>
 </main>
@@ -162,55 +164,52 @@
 <main id="view-data" hidden>
 	<table id="stats"></table>
 
-	<h2>Word pool</h2>
+	<h2>词库</h2>
 	<p class="pool-meta" id="pool-info"></p>
 	<div class="actions">
-		<button type="button" id="btn-import-pool">Import word list</button>
-		<button type="button" id="btn-clear-pool" class="danger">Clear word pool</button>
+		<button type="button" id="btn-import-pool">导入词表</button>
+		<button type="button" id="btn-clear-pool" class="danger">清空词库</button>
 	</div>
 	<details>
-		<summary>Accepted word-list formats</summary>
+		<summary>支持的词表格式</summary>
 		<p class="pool-meta">
-			UTF-8, one entry per line. Blank lines and lines starting with <code>#</code> are ignored.
+			UTF-8 编码，每行一条。空行和以 <code>#</code> 开头的行会被忽略。
 		</p>
 		<p class="pool-meta">
-			<code>abandon</code> — just the word<br>
-			<code>abandon,2.3</code> or <code>abandon 2.3</code> — word plus Zipf frequency<br>
-			<code>abandon,0.95,2.3</code> — word, prevalence, Zipf<br>
-			<code>word,zipf,meaning</code> — any order, provided the first line names the columns
+			<code>abandon</code> —— 只有单词<br>
+			<code>abandon,2.3</code> 或 <code>abandon 2.3</code> —— 单词加 Zipf 词频<br>
+			<code>abandon,0.95,2.3</code> —— 单词、认知率、Zipf<br>
+			<code>word,zipf,meaning</code> —— 列序随意，只要第一行写了列名
 		</p>
 		<p class="pool-meta">
-			The second form is only picked up when the value looks like a Zipf score (1–8).
-			Words without frequency data are all treated as Zipf 4, which makes the draw order
-			random rather than frequency-aware. Duplicate words are dropped; the first
-			spelling wins.
+			只有落在 1–8 区间、看起来像 Zipf 分的值才会被当成词频，认知率（0–1）和原始计数
+			不会被误读。没有词频的词统一按 Zipf 4 处理，抽词顺序就退化为随机。
+			重复的词只保留第一次出现的写法。
 		</p>
 	</details>
 
-	<h2>Frequency bands</h2>
+	<h2>词频分段</h2>
 	<div id="band-help">
 		<p class="pool-meta">
-			Words are drawn with probability proportional to frequency<sup>1.25</sup> ×
-			estimated chance that <em>you</em> don’t know them. The estimate below starts
-			from a typical-learner prior and is updated by your answers per band.
+			每个词被抽到的概率正比于 词频<sup>1.25</sup> × <em>你</em>不认识它的估计概率。
+			下面的估计从“典型中级学习者”出发，再根据你在各分段的作答不断更新。
 		</p>
 		<p class="pool-meta">
-			Zipf measures how common a word is: one point = 10× more frequent.
-			Zipf&nbsp;5 ≈ 100× per million words (<em>water</em>), Zipf&nbsp;4 ≈ 10×
-			per million (<em>jewelry</em>), Zipf&nbsp;3 ≈ 1× per million
-			(<em>armpit</em>), Zipf&nbsp;2 ≈ once per 10&nbsp;million (<em>osmosis</em>).
+			Zipf 衡量一个词有多常见：高 1 点就是常见 10 倍。Zipf&nbsp;5 ≈ 每百万词 100 次
+			（<em>water</em>），Zipf&nbsp;4 ≈ 每百万 10 次（<em>jewelry</em>），
+			Zipf&nbsp;3 ≈ 每百万 1 次（<em>armpit</em>），Zipf&nbsp;2 ≈ 每千万 1 次（<em>osmosis</em>）。
 		</p>
 	</div>
 	<table id="bands"></table>
 
 	<div class="actions">
-		<button id="btn-export">Export backup</button>
-		<label class="filebtn"><button onclick="this.parentNode.querySelector('input').click()">Import backup</button><input type="file" id="import-file" accept="application/json"></label>
-		<button id="btn-reset" class="danger">Reset everything</button>
+		<button id="btn-export">导出备份</button>
+		<label class="filebtn"><button onclick="this.parentNode.querySelector('input').click()">导入备份</button><input type="file" id="import-file" accept="application/json"></label>
+		<button id="btn-reset" class="danger">清空答题进度</button>
 	</div>
 	<p class="pool-meta">
-		Progress and the imported word list live in this browser’s localStorage — use
-		export/import to move progress between devices.
+		答题进度和导入的词表都存在本机浏览器的 localStorage 里 —— 换设备时用导出／导入迁移进度，
+		词表需要另外带过去。
 	</p>
 </main>
 
@@ -553,8 +552,8 @@ function importWordList(file) {
 		const { entries, skipped, withFreq } = parseWordList(text);
 		if (!entries.length) {
 			alert(
-				`No usable words found in “${file.name}”.\n\n` +
-					'Expected one word per line — plain text, CSV or TSV.'
+				`“${file.name}”里没有找到可用的词。\n\n` +
+					'需要每行一个词 —— 纯文本、CSV 或 TSV 都可以。'
 			);
 			return;
 		}
@@ -567,8 +566,8 @@ function importWordList(file) {
 			localStorage.setItem(POOL_KEY, JSON.stringify(p));
 		} catch (e) {
 			alert(
-				`“${file.name}” is too large for browser storage (${entries.length.toLocaleString()} words).\n\n` +
-					'Try a smaller list, or split it up.'
+				`“${file.name}”超出了浏览器存储上限（${entries.length.toLocaleString()} 个词）。\n\n` +
+					'请换一份更小的词表，或者拆成几份导入。'
 			);
 			return;
 		}
@@ -580,17 +579,17 @@ function importWordList(file) {
 		nextWord();
 		showView('screen');
 
-		let msg = `${entries.length.toLocaleString()} words loaded`;
-		if (!withFreq) msg += ' · no frequency data, order is random';
-		if (skipped) msg += ` · ${skipped.toLocaleString()} lines skipped`;
-		if (carried) msg += ` · ${carried.toLocaleString()} earlier ratings matched`;
+		let msg = `已载入 ${entries.length.toLocaleString()} 个词`;
+		if (!withFreq) msg += ' · 无词频数据，顺序随机';
+		if (skipped) msg += ` · 跳过 ${skipped.toLocaleString()} 行`;
+		if (carried) msg += ` · 匹配到 ${carried.toLocaleString()} 条已有记录`;
 		toast(msg);
 	});
 }
 
 function clearPool() {
 	if (!words.length) return;
-	if (!confirm('Remove the imported word list? Your screening progress is kept.')) return;
+	if (!confirm('要移除已导入的词表吗？答题进度会保留。')) return;
 	localStorage.removeItem(POOL_KEY);
 	setPool(null);
 	current = null;
@@ -644,11 +643,11 @@ async function reveal() {
 	const panel = $('definition');
 	panel.hidden = false;
 	panel.innerHTML =
-		lookupLinks(word) + '<p class="defs" id="defs">Loading definition…</p>';
+		lookupLinks(word) + '<p class="defs" id="defs">正在获取释义…</p>';
 	const defs = await fetchDefs(word);
 	if (!current || current.word !== word) return; // user moved on meanwhile
 	$('defs').innerHTML = defs === null
-		? 'No definition found — use the links above.'
+		? '没找到释义 —— 用上面的链接查一下。'
 		: defs.map((d) => `<b>${d.pos}</b> ${escapeHtml(d.def)}`).join('<br>');
 }
 
@@ -719,22 +718,22 @@ function renderCollected() {
 		.map(
 			(w) => `<li>
 				<span class="w">${escapeHtml(w.word)}</span>
-				${w.hasFreq ? `<span class="zipf" title="Zipf frequency">${w.zipf.toFixed(1)}</span>` : ''}
-				${state.decisions[w.word].r ? '<span class="peeked" title="meaning was revealed">○</span>' : ''}
-				<button class="small" data-transfer="${escapeHtml(w.word)}">✓ transferred</button>
+				${w.hasFreq ? `<span class="zipf" title="Zipf 词频">${w.zipf.toFixed(1)}</span>` : ''}
+				${state.decisions[w.word].r ? '<span class="peeked" title="作答前看过释义">○</span>' : ''}
+				<button class="small" data-transfer="${escapeHtml(w.word)}">✓ 已导出</button>
 			</li>`
 		)
 		.join('');
 	const tr = transferred();
 	$('transferred-count').textContent = tr.length;
 	$('transferred-list').innerHTML = tr
-		.map((w) => `<li><span class="w">${escapeHtml(w)}</span> <button class="small" data-untransfer="${escapeHtml(w)}">undo</button></li>`)
+		.map((w) => `<li><span class="w">${escapeHtml(w)}</span> <button class="small" data-untransfer="${escapeHtml(w)}">撤销</button></li>`)
 		.join('');
 }
 
 function copyCollected() {
 	const text = collected().map((w) => w.word).join('\n');
-	navigator.clipboard.writeText(text).then(() => flash('btn-copy', 'Copied!'));
+	navigator.clipboard.writeText(text).then(() => flash('btn-copy', '已复制'));
 }
 
 function markAllTransferred() {
@@ -766,16 +765,16 @@ function renderStats() {
 	const today = ds.filter((d) => d.t >= midnight.getTime()).length;
 
 	$('progress').textContent = total
-		? `${done.toLocaleString()} / ${total.toLocaleString()} screened · ` +
-		  `${unknown} unknown · ${today} today`
-		: 'No word list loaded — import one to start screening.';
-	$('tab-collected').textContent = `Collected (${collected().length})`;
+		? `已筛查 ${done.toLocaleString()} / ${total.toLocaleString()} · ` +
+		  `生词 ${unknown} · 今日 ${today}`
+		: '还没有词表 —— 导入一份就可以开始。';
+	$('tab-collected').textContent = `生词本（${collected().length}）`;
 
 	$('pool-info').textContent = total
-		? `${total.toLocaleString()} words` +
-		  (pool && pool.name ? ` · imported from ${pool.name}` : '') +
-		  (anyFreq ? '' : ' · no frequency data')
-		: 'No word list loaded yet. Import a plain-text or CSV/TSV list of words.';
+		? `${total.toLocaleString()} 个词` +
+		  (pool && pool.name ? ` · 来自 ${pool.name}` : '') +
+		  (anyFreq ? '' : ' · 无词频数据')
+		: '还没有导入词表。支持纯文本或 CSV/TSV，每行一个词。';
 
 	// share of running-text word occurrences covered by decided words
 	let freqDone = 0;
@@ -793,16 +792,16 @@ function renderStats() {
 	const ignored = ds.filter((d) => d.s === 'ignored').length;
 	const peeked = ds.filter((d) => d.r).length;
 	const rows = [
-		['Pool', `${total.toLocaleString()} words`],
-		['Screened', `${done.toLocaleString()}${total ? ` (${pct(done, total)}%)` : ''}`],
-		['Known', known.toLocaleString()],
-		['Unknown', unknown.toLocaleString()],
-		['Ignored', ignored.toLocaleString()],
-		['Revealed before deciding', peeked.toLocaleString()],
+		['词库', `${total.toLocaleString()} 个词`],
+		['已筛查', `${done.toLocaleString()}${total ? `（${pct(done, total)}%）` : ''}`],
+		['认识', known.toLocaleString()],
+		['不认识', unknown.toLocaleString()],
+		['跳过', ignored.toLocaleString()],
+		['先看释义后作答', peeked.toLocaleString()],
 	];
 	if (anyFreq) {
 		rows.push([
-			'Text coverage of screened words',
+			'已筛查词的文本覆盖率',
 			`${(freqTotal ? (freqDone / freqTotal) * 100 : 0).toFixed(2)}%`,
 		]);
 	}
@@ -819,7 +818,7 @@ function renderBands() {
 	$('band-help').hidden = !anyFreq;
 	if (!anyFreq) {
 		$('bands').innerHTML =
-			'<tr><td>This word list has no frequency data, so every word is equally likely to be drawn.</td></tr>';
+			'<tr><td>这份词表没有词频数据，因此每个词被抽到的概率都相同。</td></tr>';
 		return;
 	}
 	const pu = bandPUnknown(words, state.decisions);
@@ -834,7 +833,7 @@ function renderBands() {
 		if (d.s === 'unknown') unknown[w.band]++;
 	}
 	$('bands').innerHTML =
-		'<tr><th>Zipf band</th><th>Words</th><th>Screened</th><th>Unknown</th><th>est. P(unknown)</th></tr>' +
+		'<tr><th>Zipf 频段</th><th>词数</th><th>已筛查</th><th>不认识</th><th>估计不认识概率</th></tr>' +
 		BAND_LABELS.map((label, b) =>
 			`<tr><td>${label}</td><td>${poolN[b].toLocaleString()}</td><td>${seen[b].toLocaleString()}</td>` +
 			`<td>${unknown[b].toLocaleString()}</td><td>${(pu[b] * 100).toFixed(1)}%</td></tr>`
@@ -860,13 +859,13 @@ function importState(file) {
 			renderAll();
 			nextWord();
 		} catch (e) {
-			alert('Import failed: ' + e.message);
+			alert('导入失败：' + e.message);
 		}
 	});
 }
 
 function resetState() {
-	if (!confirm('Delete ALL screening progress? Export a backup first!')) return;
+	if (!confirm('要清空全部答题进度吗？建议先导出备份！')) return;
 	state = { decisions: {} };
 	saveState();
 	renderAll();
@@ -880,7 +879,7 @@ function renderCard() {
 	const done = !empty && !current;
 	$('empty').hidden = !empty;
 	$('word').hidden = empty;
-	if (!empty) $('word').textContent = done ? '🎉 Every word screened!' : current.word;
+	if (!empty) $('word').textContent = done ? '🎉 全部筛查完了！' : current.word;
 	$('definition').hidden = true;
 	$('definition').innerHTML = '';
 	$('controls').hidden = empty;

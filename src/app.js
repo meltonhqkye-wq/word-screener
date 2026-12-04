@@ -58,8 +58,8 @@ function importWordList(file) {
 		const { entries, skipped, withFreq } = parseWordList(text);
 		if (!entries.length) {
 			alert(
-				`No usable words found in “${file.name}”.\n\n` +
-					'Expected one word per line — plain text, CSV or TSV.'
+				`“${file.name}”里没有找到可用的词。\n\n` +
+					'需要每行一个词 —— 纯文本、CSV 或 TSV 都可以。'
 			);
 			return;
 		}
@@ -72,8 +72,8 @@ function importWordList(file) {
 			localStorage.setItem(POOL_KEY, JSON.stringify(p));
 		} catch (e) {
 			alert(
-				`“${file.name}” is too large for browser storage (${entries.length.toLocaleString()} words).\n\n` +
-					'Try a smaller list, or split it up.'
+				`“${file.name}”超出了浏览器存储上限（${entries.length.toLocaleString()} 个词）。\n\n` +
+					'请换一份更小的词表，或者拆成几份导入。'
 			);
 			return;
 		}
@@ -85,17 +85,17 @@ function importWordList(file) {
 		nextWord();
 		showView('screen');
 
-		let msg = `${entries.length.toLocaleString()} words loaded`;
-		if (!withFreq) msg += ' · no frequency data, order is random';
-		if (skipped) msg += ` · ${skipped.toLocaleString()} lines skipped`;
-		if (carried) msg += ` · ${carried.toLocaleString()} earlier ratings matched`;
+		let msg = `已载入 ${entries.length.toLocaleString()} 个词`;
+		if (!withFreq) msg += ' · 无词频数据，顺序随机';
+		if (skipped) msg += ` · 跳过 ${skipped.toLocaleString()} 行`;
+		if (carried) msg += ` · 匹配到 ${carried.toLocaleString()} 条已有记录`;
 		toast(msg);
 	});
 }
 
 function clearPool() {
 	if (!words.length) return;
-	if (!confirm('Remove the imported word list? Your screening progress is kept.')) return;
+	if (!confirm('要移除已导入的词表吗？答题进度会保留。')) return;
 	localStorage.removeItem(POOL_KEY);
 	setPool(null);
 	current = null;
@@ -149,11 +149,11 @@ async function reveal() {
 	const panel = $('definition');
 	panel.hidden = false;
 	panel.innerHTML =
-		lookupLinks(word) + '<p class="defs" id="defs">Loading definition…</p>';
+		lookupLinks(word) + '<p class="defs" id="defs">正在获取释义…</p>';
 	const defs = await fetchDefs(word);
 	if (!current || current.word !== word) return; // user moved on meanwhile
 	$('defs').innerHTML = defs === null
-		? 'No definition found — use the links above.'
+		? '没找到释义 —— 用上面的链接查一下。'
 		: defs.map((d) => `<b>${d.pos}</b> ${escapeHtml(d.def)}`).join('<br>');
 }
 
@@ -224,22 +224,22 @@ function renderCollected() {
 		.map(
 			(w) => `<li>
 				<span class="w">${escapeHtml(w.word)}</span>
-				${w.hasFreq ? `<span class="zipf" title="Zipf frequency">${w.zipf.toFixed(1)}</span>` : ''}
-				${state.decisions[w.word].r ? '<span class="peeked" title="meaning was revealed">○</span>' : ''}
-				<button class="small" data-transfer="${escapeHtml(w.word)}">✓ transferred</button>
+				${w.hasFreq ? `<span class="zipf" title="Zipf 词频">${w.zipf.toFixed(1)}</span>` : ''}
+				${state.decisions[w.word].r ? '<span class="peeked" title="作答前看过释义">○</span>' : ''}
+				<button class="small" data-transfer="${escapeHtml(w.word)}">✓ 已导出</button>
 			</li>`
 		)
 		.join('');
 	const tr = transferred();
 	$('transferred-count').textContent = tr.length;
 	$('transferred-list').innerHTML = tr
-		.map((w) => `<li><span class="w">${escapeHtml(w)}</span> <button class="small" data-untransfer="${escapeHtml(w)}">undo</button></li>`)
+		.map((w) => `<li><span class="w">${escapeHtml(w)}</span> <button class="small" data-untransfer="${escapeHtml(w)}">撤销</button></li>`)
 		.join('');
 }
 
 function copyCollected() {
 	const text = collected().map((w) => w.word).join('\n');
-	navigator.clipboard.writeText(text).then(() => flash('btn-copy', 'Copied!'));
+	navigator.clipboard.writeText(text).then(() => flash('btn-copy', '已复制'));
 }
 
 function markAllTransferred() {
@@ -271,16 +271,16 @@ function renderStats() {
 	const today = ds.filter((d) => d.t >= midnight.getTime()).length;
 
 	$('progress').textContent = total
-		? `${done.toLocaleString()} / ${total.toLocaleString()} screened · ` +
-		  `${unknown} unknown · ${today} today`
-		: 'No word list loaded — import one to start screening.';
-	$('tab-collected').textContent = `Collected (${collected().length})`;
+		? `已筛查 ${done.toLocaleString()} / ${total.toLocaleString()} · ` +
+		  `生词 ${unknown} · 今日 ${today}`
+		: '还没有词表 —— 导入一份就可以开始。';
+	$('tab-collected').textContent = `生词本（${collected().length}）`;
 
 	$('pool-info').textContent = total
-		? `${total.toLocaleString()} words` +
-		  (pool && pool.name ? ` · imported from ${pool.name}` : '') +
-		  (anyFreq ? '' : ' · no frequency data')
-		: 'No word list loaded yet. Import a plain-text or CSV/TSV list of words.';
+		? `${total.toLocaleString()} 个词` +
+		  (pool && pool.name ? ` · 来自 ${pool.name}` : '') +
+		  (anyFreq ? '' : ' · 无词频数据')
+		: '还没有导入词表。支持纯文本或 CSV/TSV，每行一个词。';
 
 	// share of running-text word occurrences covered by decided words
 	let freqDone = 0;
@@ -298,16 +298,16 @@ function renderStats() {
 	const ignored = ds.filter((d) => d.s === 'ignored').length;
 	const peeked = ds.filter((d) => d.r).length;
 	const rows = [
-		['Pool', `${total.toLocaleString()} words`],
-		['Screened', `${done.toLocaleString()}${total ? ` (${pct(done, total)}%)` : ''}`],
-		['Known', known.toLocaleString()],
-		['Unknown', unknown.toLocaleString()],
-		['Ignored', ignored.toLocaleString()],
-		['Revealed before deciding', peeked.toLocaleString()],
+		['词库', `${total.toLocaleString()} 个词`],
+		['已筛查', `${done.toLocaleString()}${total ? `（${pct(done, total)}%）` : ''}`],
+		['认识', known.toLocaleString()],
+		['不认识', unknown.toLocaleString()],
+		['跳过', ignored.toLocaleString()],
+		['先看释义后作答', peeked.toLocaleString()],
 	];
 	if (anyFreq) {
 		rows.push([
-			'Text coverage of screened words',
+			'已筛查词的文本覆盖率',
 			`${(freqTotal ? (freqDone / freqTotal) * 100 : 0).toFixed(2)}%`,
 		]);
 	}
@@ -324,7 +324,7 @@ function renderBands() {
 	$('band-help').hidden = !anyFreq;
 	if (!anyFreq) {
 		$('bands').innerHTML =
-			'<tr><td>This word list has no frequency data, so every word is equally likely to be drawn.</td></tr>';
+			'<tr><td>这份词表没有词频数据，因此每个词被抽到的概率都相同。</td></tr>';
 		return;
 	}
 	const pu = bandPUnknown(words, state.decisions);
@@ -339,7 +339,7 @@ function renderBands() {
 		if (d.s === 'unknown') unknown[w.band]++;
 	}
 	$('bands').innerHTML =
-		'<tr><th>Zipf band</th><th>Words</th><th>Screened</th><th>Unknown</th><th>est. P(unknown)</th></tr>' +
+		'<tr><th>Zipf 频段</th><th>词数</th><th>已筛查</th><th>不认识</th><th>估计不认识概率</th></tr>' +
 		BAND_LABELS.map((label, b) =>
 			`<tr><td>${label}</td><td>${poolN[b].toLocaleString()}</td><td>${seen[b].toLocaleString()}</td>` +
 			`<td>${unknown[b].toLocaleString()}</td><td>${(pu[b] * 100).toFixed(1)}%</td></tr>`
@@ -365,13 +365,13 @@ function importState(file) {
 			renderAll();
 			nextWord();
 		} catch (e) {
-			alert('Import failed: ' + e.message);
+			alert('导入失败：' + e.message);
 		}
 	});
 }
 
 function resetState() {
-	if (!confirm('Delete ALL screening progress? Export a backup first!')) return;
+	if (!confirm('要清空全部答题进度吗？建议先导出备份！')) return;
 	state = { decisions: {} };
 	saveState();
 	renderAll();
@@ -385,7 +385,7 @@ function renderCard() {
 	const done = !empty && !current;
 	$('empty').hidden = !empty;
 	$('word').hidden = empty;
-	if (!empty) $('word').textContent = done ? '🎉 Every word screened!' : current.word;
+	if (!empty) $('word').textContent = done ? '🎉 全部筛查完了！' : current.word;
 	$('definition').hidden = true;
 	$('definition').innerHTML = '';
 	$('controls').hidden = empty;
