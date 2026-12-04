@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Word Screener</title>
+<style>
+	:root {
+		--bg: #f5f5f4; --card: #ffffff; --text: #1c1917; --muted: #78716c;
+		--border: #d6d3d1; --green: #16a34a; --red: #dc2626; --accent: #2563eb;
+	}
+	@media (prefers-color-scheme: dark) {
+		:root {
+			--bg: #1c1917; --card: #292524; --text: #e7e5e4; --muted: #a8a29e;
+			--border: #44403c; --green: #4ade80; --red: #f87171; --accent: #60a5fa;
+		}
+	}
+	* { box-sizing: border-box; }
+	body {
+		margin: 0; background: var(--bg); color: var(--text);
+		font-family: system-ui, sans-serif; touch-action: manipulation;
+	}
+	main, header { max-width: 640px; margin: 0 auto; padding: 0 1rem; }
+	header { display: flex; align-items: baseline; gap: 1rem; padding-top: 1rem; flex-wrap: wrap; }
+	h1 { font-size: 1.1rem; margin: 0; }
+	nav { display: flex; gap: 0.25rem; }
+	nav button {
+		background: none; border: none; color: var(--muted); font-size: 0.9rem;
+		padding: 0.3rem 0.6rem; border-radius: 0.4rem; cursor: pointer;
+	}
+	nav button.active { background: var(--card); color: var(--text); box-shadow: 0 1px 2px rgb(0 0 0 / 0.1); }
+	header a.github { margin-left: auto; color: var(--muted); font-size: 0.85rem; text-decoration: none; }
+	header a.github:hover { color: var(--text); text-decoration: underline; }
+	#card {
+		background: var(--card); border: 1px solid var(--border); border-radius: 1rem;
+		margin-top: 1.5rem; padding: 2rem 1.5rem; min-height: 14rem;
+		display: flex; flex-direction: column; align-items: center; justify-content: center;
+		user-select: none; -webkit-user-select: none;
+	}
+	#word { font-size: 2.4rem; font-weight: 600; text-align: center; overflow-wrap: anywhere; cursor: pointer; }
+	#definition { margin-top: 1.25rem; font-size: 0.95rem; text-align: center; max-width: 34rem; user-select: text; }
+	#definition .links a { color: var(--accent); margin: 0 0.5rem; }
+	#definition .defs { color: var(--muted); line-height: 1.5; }
+	#controls { display: flex; gap: 0.75rem; margin-top: 1.25rem; }
+	#controls button {
+		flex: 1; font-size: 1rem; padding: 0.9rem 0.5rem; border-radius: 0.75rem;
+		border: 1px solid var(--border); background: var(--card); color: var(--text); cursor: pointer;
+	}
+	#btn-known { border-color: var(--green); color: var(--green); }
+	#btn-unknown { border-color: var(--red); color: var(--red); }
+	#controls button:disabled { opacity: 0.4; cursor: default; }
+	#secondary { display: flex; gap: 0.75rem; margin-top: 0.6rem; justify-content: center; }
+	#secondary button, button.small {
+		font-size: 0.8rem; padding: 0.35rem 0.7rem; border-radius: 0.5rem;
+		border: 1px solid var(--border); background: none; color: var(--muted); cursor: pointer;
+	}
+	#progress { text-align: center; color: var(--muted); font-size: 0.85rem; margin: 1rem 0 2rem; }
+	kbd {
+		font-family: inherit; font-size: 0.75em; border: 1px solid var(--border);
+		border-radius: 0.25rem; padding: 0 0.3em; margin-left: 0.4em; color: var(--muted);
+	}
+	.actions { display: flex; gap: 0.75rem; margin: 1.25rem 0; flex-wrap: wrap; }
+	.actions button { font-size: 0.9rem; padding: 0.5rem 0.9rem; border-radius: 0.5rem;
+		border: 1px solid var(--border); background: var(--card); color: var(--text); cursor: pointer; }
+	ul.words { list-style: none; padding: 0; margin: 0 0 2rem; }
+	ul.words li {
+		display: flex; align-items: center; gap: 0.75rem; padding: 0.4rem 0.25rem;
+		border-bottom: 1px solid var(--border);
+	}
+	ul.words .w { flex: 1; font-weight: 500; }
+	ul.words .zipf { color: var(--muted); font-size: 0.8rem; }
+	ul.words .peeked { color: var(--accent); }
+	details { margin-bottom: 2rem; }
+	summary { cursor: pointer; color: var(--muted); margin-bottom: 0.5rem; }
+	table#stats, table#bands { border-collapse: collapse; margin: 1.25rem 0; }
+	table#stats td, table#bands td, table#bands th { padding: 0.35rem 1.5rem 0.35rem 0; color: var(--muted); }
+	table#stats td:last-child, table#bands td:last-child { color: var(--text); }
+	table#bands th { text-align: left; font-weight: 600; }
+	h2 { font-size: 1rem; margin: 1.5rem 0 0; }
+	.danger { border-color: var(--red) !important; color: var(--red) !important; }
+	label.filebtn { display: inline-block; }
+	label.filebtn input { display: none; }
+</style>
+</head>
+<body>
+<header>
+	<h1>Word Screener</h1>
+	<nav>
+		<button id="tab-screen" class="active">Screen</button>
+		<button id="tab-collected">Collected</button>
+		<button id="tab-data">Data</button>
+	</nav>
+	<a class="github" href="https://github.com/Bastian/Word-Screener" target="_blank" rel="noopener">GitHub</a>
+</header>
+
+<main id="view-screen">
+	<div id="card">
+		<div id="word"></div>
+		<div id="definition" hidden></div>
+	</div>
+	<div id="controls">
+		<button id="btn-unknown">✗ Don’t know<kbd>N</kbd></button>
+		<button id="btn-reveal">Meaning<kbd>Space</kbd></button>
+		<button id="btn-known">✓ Know it<kbd>J</kbd></button>
+	</div>
+	<div id="secondary">
+		<button id="btn-undo">Undo<kbd>Z</kbd></button>
+		<button id="btn-ignore">Ignore word<kbd>X</kbd></button>
+	</div>
+	<div id="progress"></div>
+</main>
+
+<main id="view-collected" hidden>
+	<div class="actions">
+		<button id="btn-copy">Copy all</button>
+		<button id="btn-transfer-all">Mark all as transferred</button>
+	</div>
+	<p><b><span id="collected-count">0</span></b> unknown words, most frequent first — feed them to the card generator, then mark them as transferred.</p>
+	<ul class="words" id="collected-list"></ul>
+	<details>
+		<summary>Transferred (<span id="transferred-count">0</span>)</summary>
+		<ul class="words" id="transferred-list"></ul>
+	</details>
+</main>
+
+<main id="view-data" hidden>
+	<table id="stats"></table>
+	<h2>Frequency bands</h2>
+	<p style="color: var(--muted); font-size: 0.85rem; line-height: 1.5;">
+		Words are drawn with probability proportional to frequency<sup>1.25</sup> ×
+		estimated chance that <em>you</em> don’t know them. The estimate below starts
+		from a typical-learner prior and is updated by your answers per band.
+	</p>
+	<p style="color: var(--muted); font-size: 0.85rem; line-height: 1.5;">
+		Zipf measures how common a word is: one point = 10× more frequent.
+		Zipf&nbsp;5 ≈ 100× per million words (<em>water</em>), Zipf&nbsp;4 ≈ 10×
+		per million (<em>jewelry</em>), Zipf&nbsp;3 ≈ 1× per million
+		(<em>armpit</em>), Zipf&nbsp;2 ≈ once per 10&nbsp;million (<em>osmosis</em>).
+	</p>
+	<table id="bands"></table>
+	<div class="actions">
+		<button id="btn-export">Export backup</button>
+		<label class="filebtn"><button onclick="this.parentNode.querySelector('input').click()">Import backup</button><input type="file" id="import-file" accept="application/json"></label>
+		<button id="btn-reset" class="danger">Reset everything</button>
+	</div>
+	<p style="color: var(--muted); font-size: 0.85rem; line-height: 1.5;">
+		Progress lives in this browser’s localStorage — use export/import to move it
+		between devices.
+	</p>
+	<p style="color: var(--muted); font-size: 0.85rem; line-height: 1.5;">
+		Word pool (words with Pknown ≥ 0.90, incl. SUBTLEX-US Zipf frequencies):
+		Brysbaert, Mandera, McCormick &amp; Keuleers (2019),
+		<a href="https://doi.org/10.3758/s13428-018-1077-9" style="color: var(--accent);">Word
+		prevalence norms for 62,000 English lemmas</a>, data from
+		<a href="https://osf.io/g4xrt/" style="color: var(--accent);">osf.io/g4xrt</a>,
+		licensed <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" style="color: var(--accent);">CC
+		BY-NC-SA 4.0</a> — as is the adapted dataset embedded in this page.
+	</p>
+</main>
+
+<script>
+const DATA = `/*__DATA__*/`;
+/*__LOGIC__*/
+/*__APP__*/
+</script>
+</body>
+</html>

@@ -1,0 +1,66 @@
+# Words excluded from the embedded pool.
+# Curated via a two-stage LLM pipeline: 125 Sonnet 5 finder agents swept the
+# full pool, then 3 independent Opus 4.8 reviewers voted (majority), then a
+# final human-in-the-loop review with Fable 5.
+
+# Tokenization artifacts: zipf inflated by apostrophe-split contractions
+don             # from don't; standalone don is ~zipf 3.5, not 6.8
+haven           # from haven't
+bout            # from 'bout
+l               # from I'll / we'll
+
+# Bound morphemes, never standalone words
+hearted         # only in compounds (kind-hearted)
+haired          # only in compounds (long-haired)
+thermo          # prefix
+heartedly       # only in compounds (wholeheartedly)
+brainer         # only in compounds (no-brainer)
+
+# Misspellings listed as lemmas
+accidently      # accidentally
+conquerer       # conqueror
+superintendant  # superintendent
+harrassment     # harassment
+ambidexterous   # ambidextrous
+
+# Person names without a substantial common-word sense
+tom
+bob
+peter
+jimmy
+bobby
+sally
+parker
+napoleon
+benedict
+
+# Fictional characters
+superman
+batman
+spiderman
+flintstone
+
+# Brands without genericized common usage
+cadillac
+kodak
+firestone
+laserjet
+youtube
+superbowl
+walkman
+iphone
+listerine
+skype
+tetris
+nintendo
+mastercard
+ebay
+wikipedia
+netscape
+gameboy
+powerpoint
+facebook
+ipod
+ipad
+rolex
+playstation
