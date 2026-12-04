@@ -5,7 +5,7 @@ const POOL_KEY = 'word-screener-pool-v1';
 //             r: 1 if the meaning was revealed before deciding,
 //             tr: 1 once an unknown word was transferred to the card tool }
 
-// pool: { name: string, at: epoch ms, entries: [{ word, zipf }] }
+// pool: { name: string, at: epoch ms, entries: [{ word, def? }] }
 // The imported word list lives in localStorage so it survives a reload.
 
 const $ = (id) => document.getElementById(id);
@@ -65,7 +65,7 @@ function storePool(p) {
 
 function importWordList(file) {
 	file.text().then((text) => {
-		const { entries, skipped, withFreq } = parseWordList(text);
+		const { entries, skipped } = parseWordList(text);
 		if (!entries.length) {
 			alert(
 				`“${file.name}”里没有找到可用的词。\n\n` +
@@ -83,7 +83,7 @@ function importWordList(file) {
 		if (!saved && hadDefs) {
 			// Definitions are the bulkiest part of the pool. Screening still works
 			// without them, so drop them rather than refusing the whole list.
-			p.entries = entries.map(({ word, zipf }) => ({ word, zipf }));
+			p.entries = entries.map(({ word }) => ({ word }));
 			saved = storePool(p);
 			if (saved) {
 				alert(
@@ -108,7 +108,6 @@ function importWordList(file) {
 		showView('screen');
 
 		let msg = `已载入 ${entries.length.toLocaleString()} 个词`;
-		if (!withFreq) msg += ' · 无词频数据，顺序随机';
 		if (!p.entries.some((e) => e.def)) msg += ' · 无释义列';
 		if (skipped) msg += ` · 跳过 ${skipped.toLocaleString()} 行`;
 		if (carried) msg += ` · 匹配到 ${carried.toLocaleString()} 条已有记录`;
@@ -198,9 +197,9 @@ function collected() {
 	const out = [];
 	for (const [w, d] of Object.entries(state.decisions)) {
 		if (d.s !== 'unknown' || d.tr) continue;
-		out.push(byWord.get(w) || { word: w, zipf: DEFAULT_ZIPF, hasFreq: false });
+		out.push(byWord.get(w) || { word: w, def: '' });
 	}
-	return out.sort((a, b) => b.zipf - a.zipf);
+	return out.sort((a, b) => a.word.localeCompare(b.word));
 }
 
 function transferred() {
@@ -219,7 +218,6 @@ function renderCollected() {
 				<span class="w">${escapeHtml(w.word)}${
 					w.def ? `<span class="m">${escapeHtml(w.def)}</span>` : ''
 				}</span>
-				${w.hasFreq ? `<span class="zipf" title="Zipf 词频">${w.zipf.toFixed(1)}</span>` : ''}
 				${state.decisions[w.word].r ? '<span class="peeked" title="作答前看过释义">○</span>' : ''}
 				<button class="small" data-transfer="${escapeHtml(w.word)}">✓ 已导出</button>
 			</li>`
@@ -258,7 +256,6 @@ const pct = (num, den) => (den ? ((num / den) * 100).toFixed(1) : '0.0');
 function renderStats() {
 	const ds = Object.values(state.decisions);
 	const total = words.length;
-	const anyFreq = words.some((w) => w.hasFreq);
 	const done = ds.length;
 	const unknown = ds.filter((d) => d.s === 'unknown').length;
 	const midnight = new Date();
@@ -274,21 +271,8 @@ function renderStats() {
 	$('pool-info').textContent = total
 		? `${total.toLocaleString()} 个词` +
 		  (pool && pool.name ? ` · 来自 ${pool.name}` : '') +
-		  (anyFreq ? '' : ' · 无词频数据') +
 		  (words.some((w) => w.def) ? '' : ' · 无释义')
 		: '还没有导入词表。支持纯文本或 CSV/TSV，每行一个词。';
-
-	// share of running-text word occurrences covered by decided words
-	let freqDone = 0;
-	let freqTotal = 0;
-	if (anyFreq) {
-		for (const w of words) {
-			if (!w.hasFreq) continue;
-			const f = Math.pow(10, w.zipf);
-			freqTotal += f;
-			if (decisionOf(state.decisions, w.word)) freqDone += f;
-		}
-	}
 
 	const known = ds.filter((d) => d.s === 'known').length;
 	const ignored = ds.filter((d) => d.s === 'ignored').length;
@@ -301,45 +285,8 @@ function renderStats() {
 		['跳过', ignored.toLocaleString()],
 		['先看释义后作答', peeked.toLocaleString()],
 	];
-	if (anyFreq) {
-		rows.push([
-			'已筛查词的文本覆盖率',
-			`${(freqTotal ? (freqDone / freqTotal) * 100 : 0).toFixed(2)}%`,
-		]);
-	}
 
-	renderBands();
 	$('stats').innerHTML = rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('');
-}
-
-const BAND_LABELS = ['< 2.0', '2.0–2.5', '2.5–3.0', '3.0–3.5', '3.5–4.0', '4.0–4.5', '4.5–5.0', '≥ 5.0'];
-
-// per-band screening stats and the P(unknown) estimate driving the draw
-function renderBands() {
-	const anyFreq = words.some((w) => w.hasFreq);
-	$('band-help').hidden = !anyFreq;
-	if (!anyFreq) {
-		$('bands').innerHTML =
-			'<tr><td>这份词表没有词频数据，因此每个词被抽到的概率都相同。</td></tr>';
-		return;
-	}
-	const pu = bandPUnknown(words, state.decisions);
-	const poolN = new Array(BAND_LABELS.length).fill(0);
-	const seen = new Array(BAND_LABELS.length).fill(0);
-	const unknown = new Array(BAND_LABELS.length).fill(0);
-	for (const w of words) {
-		poolN[w.band]++;
-		const d = decisionOf(state.decisions, w.word);
-		if (!d || d.s === 'ignored') continue;
-		seen[w.band]++;
-		if (d.s === 'unknown') unknown[w.band]++;
-	}
-	$('bands').innerHTML =
-		'<tr><th>Zipf 频段</th><th>词数</th><th>已筛查</th><th>不认识</th><th>估计不认识概率</th></tr>' +
-		BAND_LABELS.map((label, b) =>
-			`<tr><td>${label}</td><td>${poolN[b].toLocaleString()}</td><td>${seen[b].toLocaleString()}</td>` +
-			`<td>${unknown[b].toLocaleString()}</td><td>${(pu[b] * 100).toFixed(1)}%</td></tr>`
-		).join('');
 }
 
 function exportState() {

@@ -33,16 +33,15 @@ Supported input — UTF-8, one entry per line; blank lines and lines starting wi
 | Input | Meaning |
 | --- | --- |
 | `abandon` | just the word |
-| `abandon,2.3` or `abandon 2.3` | word + [Zipf](#draw-order) frequency |
-| `abandon,0.95,2.3` | word, prevalence, Zipf (the layout of the original `words.csv`) |
 | `abandon,放弃；抛弃` | word + meaning |
-| `word,zipf,meaning` | any column order, provided the first line names the columns |
+| `word,meaning` | any column order, provided the first line names the columns |
+| `abandon,2.3` | still accepted — the number is ignored |
 
-Comma, semicolon and tab are all detected. A trailing number is only read as a
-frequency when it looks like a Zipf score (1–8), so a column of prevalence
-values or raw counts is not mistaken for one. Duplicate words are dropped
-(case-insensitively, first spelling wins), and lines that clearly aren't words —
-pasted sentences, stray numbers — are skipped and counted in the import summary.
+Comma, semicolon and tab are all detected. Extra columns are dropped, so a list
+carrying frequencies, prevalence or raw counts imports fine and only the word and
+its meaning are kept. Duplicate words are dropped (case-insensitively, first
+spelling wins), and lines that clearly aren't words — pasted sentences, stray
+numbers — are skipped and counted in the import summary.
 
 The meaning column is optional but easy to add: name it `meaning`, `definition`,
 `释义`, `词义`, `中文` or similar. Without a header the parser guesses — it skips
@@ -51,10 +50,6 @@ any cell containing Chinese over a Latin one, so a part-of-speech column like
 `n.` doesn't get picked instead of the translation. Space-separated lists work
 too: in `abandon 放弃` and `give up 放弃` the shift into Chinese marks where the
 translation starts, while `ice cream` stays a single entry.
-
-Words without frequency data are all treated as Zipf 4, which makes the draw
-order random rather than frequency-aware. The Data tab says so when that is the
-case, and says so again when the list carries no meanings.
 
 ### Data storage
 
@@ -69,35 +64,19 @@ You can stop reading here if you are not interested in the technical details.
 
 ### Draw order
 
-Words are drawn randomly and without replacement, with probability proportional
-to `frequency^1.25 × P(unknown)`. Without the exponent this is the expected
-value of showing a word: how often you will encounter it in real life, times how
-likely it is to be a gap in your vocabulary. The exponent adds a deliberate
-extra bias toward frequent words: it finds the most valuable (high-frequency)
-gaps noticeably sooner, at the cost of somewhat fewer total finds per session.
+Words are drawn uniformly at random, without replacement: each time you rate a
+word it is removed from the running, and the next one is picked with equal
+probability from whatever is left. Nothing else influences the order — not how
+often the word occurs in real text, not what you have answered so far.
 
-`P(unknown)` is estimated from your own ratings. The pool is split into eight
-frequency bands (half-Zipf steps, from < 2.0 to >= 5.0), and for each band the
-tool tracks the share of screened words you marked "Don't know". The estimate is
-smoothed with a prior worth 20 ratings per band that assumes a typical
-intermediate learner (almost everything above Zipf 4.5 known, almost everything
-below Zipf 2.5 unknown), so the draw behaves sensibly before it knows anything
-about you. After ~20 ratings in a band, your data dominates. Ignored words are
-excluded, and "revealed the meaning, then rated Know" counts as known.
+This is deliberate. The point of the tool is a complete inventory of your gaps,
+so every word has to get the same chance of showing up; weighting the draw would
+bias that inventory toward one slice of the vocabulary. Words marked "Skip" are
+removed from the running too, so they will not come back.
 
-The result is self-calibrating: a beginner keeps seeing frequent words, because
-those are their most valuable gaps, while an advanced user's ratings quickly
-push the frequent bands' estimates toward zero and the draws migrate into the
-mid- and low-frequency zones where their gaps actually live. No band is ever
-abandoned entirely: the estimates stay above zero.
-
-The per-band statistics driving the draw are shown on the Data tab. If the
-imported list carries no frequencies at all, every word lands in one band with
-the same weight, so the draw degrades gracefully to uniform random order.
-
-Zipf is a log scale: `zipf = log10(occurrences per billion words)`, so Zipf 4
-means roughly 10 occurrences per million words (everyday vocabulary) and Zipf 2
-means 0.1 per million (rare).
+The consequence is that a large list takes a long time to screen, and rare words
+show up as often as common ones. If that is not what you want, keep the list
+small.
 
 ### Meanings
 
@@ -135,16 +114,16 @@ The imported pool lives under `word-screener-pool-v1`:
   "name": "my-words.csv",
   "at": 1783876909129,
   "entries": [
-    { "word": "apron", "zipf": 2.1, "def": "围裙" },
-    { "word": "arbour", "zipf": null }
+    { "word": "apron", "def": "围裙" },
+    { "word": "arbour" }
   ]
 }
 ```
 
-`zipf: null` means the word had no frequency data and falls back to Zipf 4, and
 `def` is omitted when the list supplied no meaning. Meanings are the bulk of the
 stored JSON: if a large list would blow the localStorage quota, the import keeps
 the words and drops the meanings (with a warning) rather than failing outright.
+Pools saved by an older build may still carry `zipf` fields; they are ignored.
 Ratings for words that are no longer in the pool are kept: they still show up in
 the Collected tab, and reappear in screening if you import that word again.
 
@@ -160,8 +139,8 @@ node test.js  # unit tests for parsing and the draw logic
 
 Edit `src/` and `template.html`, never `index.html` — the build overwrites it.
 
-`src/logic.js` holds the pure parts (list parsing, band estimation, weighted
-draw) and is shared by the page and the test suite. `src/app.js` is the UI.
+`src/logic.js` holds the pure parts (list parsing, uniform draw) and is shared by
+the page and the test suite. `src/app.js` is the UI.
 
 ## License
 
