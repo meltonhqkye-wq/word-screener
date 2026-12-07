@@ -499,6 +499,94 @@ function buildDocx(words, meta) {
 	]);
 }
 
+// ---------- .pdf ----------
+//
+// The page is rendered to JPEG images (so Chinese uses the system font instead of
+// an embedded one, which would cost megabytes) and each image becomes one PDF
+// page. Text is therefore an image: it prints and reads fine, but cannot be
+// selected or searched — the browser's print dialog ("打印") remains the way to
+// get selectable text.
+
+// pages: [{ jpeg: Uint8Array, width: number, height: number }] -> PDF bytes.
+const PDF_A4 = [595.28, 841.89];
+
+function buildPdf(pages) {
+	const enc = new TextEncoder();
+	const chunks = [];
+	const offsets = [0]; // object 0 is the free head of the xref chain
+	let length = 0;
+	const push = (bytes) => {
+		chunks.push(bytes);
+		length += bytes.length;
+	};
+	const pushText = (s) => push(enc.encode(s));
+	const startObj = (id, body) => {
+		offsets[id] = length;
+		pushText(`${id} 0 obj\n${body}\nendobj\n`);
+	};
+
+	pushText('%PDF-1.4\n%\u00e2\u00e3\u00cf\u00d3\n');
+
+	const pageIds = [];
+	const imgIds = [];
+	const contentIds = [];
+	let next = 3;
+	for (let i = 0; i < pages.length; i++) {
+		pageIds.push(next++);
+		imgIds.push(next++);
+		contentIds.push(next++);
+	}
+	const objCount = next - 1;
+
+	startObj(1, '<< /Type /Catalog /Pages 2 0 R >>');
+	startObj(
+		2,
+		`<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(' ')}] /Count ${pages.length} >>`
+	);
+
+	for (let i = 0; i < pages.length; i++) {
+		const p = pages[i];
+		startObj(
+			pageIds[i],
+			`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PDF_A4[0]} ${PDF_A4[1]}] ` +
+				`/Resources << /XObject << /Im0 ${imgIds[i]} 0 R >> >> /Contents ${contentIds[i]} 0 R >>`
+		);
+
+		offsets[imgIds[i]] = length;
+		pushText(
+			`${imgIds[i]} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${p.width} ` +
+				`/Height ${p.height} /ColorSpace /DeviceRGB /BitsPerComponent 8 ` +
+				`/Filter /DCTDecode /Length ${p.jpeg.length} >>\nstream\n`
+		);
+		push(p.jpeg);
+		pushText('\nendstream\nendobj\n');
+
+		const cmd = `q\n${PDF_A4[0]} 0 0 ${PDF_A4[1]} 0 0 cm\n/Im0 Do\nQ\n`;
+		offsets[contentIds[i]] = length;
+		pushText(
+			`${contentIds[i]} 0 obj\n<< /Length ${enc.encode(cmd).length} >>\nstream\n${cmd}\nendstream\nendobj\n`
+		);
+	}
+
+	const xrefAt = length;
+	let xref = `xref\n0 ${objCount + 1}\n0000000000 65535 f \n`;
+	for (let id = 1; id <= objCount; id++) {
+		xref += `${String(offsets[id]).padStart(10, '0')} 00000 n \n`;
+	}
+	pushText(xref);
+	pushText(
+		`trailer\n<< /Size ${objCount + 1} /Root 1 0 R >>\nstartxref\n${xrefAt}\n%%EOF\n`
+	);
+
+	const out = new Uint8Array(length);
+	let pos = 0;
+	for (const c of chunks) {
+		out.set(c, pos);
+		pos += c.length;
+	}
+	return out;
+}
+
 if (typeof module !== 'undefined') {
 	module.exports = {
 		decisionOf,
@@ -508,5 +596,6 @@ if (typeof module !== 'undefined') {
 		escapeHtml,
 		wordRowsHtml,
 		buildDocx,
+		buildPdf,
 	};
 }

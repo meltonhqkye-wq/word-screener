@@ -65,15 +65,20 @@ numbered — two ways:
 | Button | What you get |
 | --- | --- |
 | 导出 Word | a real `.docx` (OOXML), opened and edited natively by Word, WPS, LibreOffice, Google Docs — and by document previewers |
-| 导出 PDF | the browser's print dialog → "Save as PDF" / 「另存为 PDF」 |
+| 导出 PDF | a real `.pdf` file, downloaded directly — no print dialog |
+| 打印 | the browser's print dialog → "Save as PDF" / 「另存为 PDF」, for text you can select and copy |
 
-Both are dependency-free. The Word export builds a genuine OOXML package in
-`logic.js` — a ZIP of three XML parts written by hand, so the page still needs no
+All three are dependency-free. The Word export builds a genuine OOXML package in
+`logic.js` — a ZIP of three XML parts written by hand — so the page still needs no
 library and no network. (An earlier version wrote an HTML file named `.doc`: Word
-sniffs that, but previews, Google Docs and Pages show it as garbage.) The PDF
-route uses the browser's own typesetting, which keeps Chinese text vector-sharp
-and works on a phone. Words you already marked as "transferred" are not exported
-— the tab is the list of gaps still open.
+sniffs that, but previews, Google Docs and Pages show it as garbage.)
+
+The PDF export draws each page to a canvas, so Chinese uses the system font
+instead of an embedded one (embedding a CJK font would cost megabytes), and wraps
+the resulting JPEGs in a minimal PDF assembled by `buildPdf()` — xref offsets and
+all. The trade-off: the text is an image, readable and printable but not
+selectable, which is what the 打印 button is for. Line breaking keeps Latin runs
+whole and never lets closing punctuation start a line.
 
 ### Data storage
 

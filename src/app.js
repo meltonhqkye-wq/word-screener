@@ -352,9 +352,159 @@ function exportWord() {
 	toast(`已导出 ${list.length} 个词到 Word`);
 }
 
-// PDF goes through the browser's own print-to-PDF: no library, and Chinese text
-// stays vector-sharp. On a phone the print dialog offers "保存为 PDF".
-function exportPdf() {
+// ---------- PDF: the page is drawn to canvas, so Chinese uses the system font
+// instead of an embedded one (which would cost megabytes), then each page's JPEG
+// is wrapped in a PDF by buildPdf(). The text is an image: readable and
+// printable, but not selectable — "打印" stays for that.
+
+const PDF_W = 1240; // ~150 dpi A4
+const PDF_H = 1754;
+const PDF_MARGIN = 64;
+const PDF_FONT = '"Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", sans-serif';
+const PDF_LINE = 30;
+const PDF_PAD = 10;
+
+// Latin runs stay whole, CJK breaks anywhere, and closing punctuation never
+// starts a line — it hangs at the end of the previous one instead.
+const NO_LINE_START = /^[，。、；：！？）》」』】%…]/;
+
+function wrapLines(ctx, text, maxW) {
+	const tokens = [];
+	let buf = '';
+	for (const ch of String(text)) {
+		if (ch === ' ') {
+			if (buf) tokens.push(buf);
+			buf = '';
+			tokens.push(' ');
+		} else if (/[\u2e80-\u9fff\uf900-\ufaff\uff00-\uffef]/.test(ch)) {
+			if (buf) tokens.push(buf);
+			buf = '';
+			tokens.push(ch);
+		} else buf += ch;
+	}
+	if (buf) tokens.push(buf);
+
+	const lines = [];
+	let line = '';
+	for (const t of tokens) {
+		const overflow = line && ctx.measureText(line + t).width > maxW;
+		if (overflow && !NO_LINE_START.test(t)) {
+			lines.push(line.replace(/\s+$/, ''));
+			line = t === ' ' ? '' : t;
+		} else line += t;
+	}
+	if (line.trim()) lines.push(line.replace(/\s+$/, ''));
+	return lines.length ? lines : [''];
+}
+
+async function renderPdfPages(list, stamp) {
+	const CW = PDF_W - PDF_MARGIN * 2;
+	const w0 = Math.round(CW * 0.08);
+	const w1 = Math.round(CW * 0.28);
+	const widths = [w0, w1, CW - w0 - w1];
+	const xs = [PDF_MARGIN, PDF_MARGIN + w0, PDF_MARGIN + w0 + w1];
+	const canvases = [];
+	let canvas = null;
+	let ctx = null;
+	let y = 0;
+
+	const newPage = () => {
+		canvas = document.createElement('canvas');
+		canvas.width = PDF_W;
+		canvas.height = PDF_H;
+		ctx = canvas.getContext('2d');
+		ctx.fillStyle = '#fff';
+		ctx.fillRect(0, 0, PDF_W, PDF_H);
+		ctx.textBaseline = 'top';
+		y = PDF_MARGIN;
+		if (!canvases.length) {
+			ctx.fillStyle = '#111';
+			ctx.font = `600 40px ${PDF_FONT}`;
+			ctx.fillText('单词本', PDF_MARGIN, y);
+			y += 58;
+			ctx.fillStyle = '#666';
+			ctx.font = `20px ${PDF_FONT}`;
+			ctx.fillText(`共 ${list.length} 个词 · 导出于 ${stamp}`, PDF_MARGIN, y);
+			y += 42;
+		}
+		ctx.fillStyle = '#efefef';
+		ctx.fillRect(PDF_MARGIN, y, CW, PDF_LINE + PDF_PAD * 2);
+		ctx.fillStyle = '#111';
+		ctx.font = `600 22px ${PDF_FONT}`;
+		['#', '单词', '释义'].forEach((t, i) => ctx.fillText(t, xs[i] + 8, y + PDF_PAD + 3));
+		y += PDF_LINE + PDF_PAD * 2;
+		ctx.strokeStyle = '#999';
+		ctx.lineWidth = 1;
+		ctx.beginPath();
+		ctx.moveTo(PDF_MARGIN, y);
+		ctx.lineTo(PDF_MARGIN + CW, y);
+		ctx.stroke();
+	};
+
+	newPage();
+	for (let i = 0; i < list.length; i++) {
+		const w = list[i];
+		ctx.font = `600 22px ${PDF_FONT}`;
+		const wordLines = wrapLines(ctx, w.word, widths[1] - 16);
+		ctx.font = `22px ${PDF_FONT}`;
+		const defLines = wrapLines(ctx, w.def || '', widths[2] - 16);
+		const rowH = Math.max(wordLines.length, defLines.length, 1) * PDF_LINE + PDF_PAD * 2;
+		if (y + rowH > PDF_H - PDF_MARGIN) {
+			canvases.push(canvas);
+			newPage();
+		}
+		ctx.font = `20px ${PDF_FONT}`;
+		ctx.fillStyle = '#777';
+		ctx.fillText(String(i + 1), xs[0] + 8, y + PDF_PAD + 3);
+		ctx.font = `600 22px ${PDF_FONT}`;
+		ctx.fillStyle = '#111';
+		wordLines.forEach((ln, k) => ctx.fillText(ln, xs[1] + 8, y + PDF_PAD + k * PDF_LINE));
+		ctx.font = `22px ${PDF_FONT}`;
+		ctx.fillStyle = '#222';
+		defLines.forEach((ln, k) => ctx.fillText(ln, xs[2] + 8, y + PDF_PAD + k * PDF_LINE));
+		ctx.strokeStyle = '#ddd';
+		ctx.beginPath();
+		ctx.moveTo(PDF_MARGIN, y + rowH);
+		ctx.lineTo(PDF_MARGIN + CW, y + rowH);
+		ctx.stroke();
+		y += rowH;
+	}
+	canvases.push(canvas);
+
+	const pages = [];
+	for (const c of canvases) {
+		const blob = await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.85));
+		pages.push({
+			jpeg: new Uint8Array(await blob.arrayBuffer()),
+			width: c.width,
+			height: c.height,
+		});
+	}
+	return pages;
+}
+
+// A real .pdf file the browser downloads — no print dialog, no dependency.
+async function exportPdf() {
+	const list = exportList();
+	if (!list) return;
+	const stamp = todayStamp();
+	toast('正在生成 PDF…');
+	try {
+		const pages = await renderPdfPages(list, stamp);
+		const blob = new Blob([buildPdf(pages)], { type: 'application/pdf' });
+		const a = document.createElement('a');
+		a.href = URL.createObjectURL(blob);
+		a.download = `单词本-${stamp}.pdf`;
+		a.click();
+		setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+		toast(`已导出 ${list.length} 个词到 PDF（${pages.length} 页）`);
+	} catch (e) {
+		alert('生成 PDF 失败：' + e.message);
+	}
+}
+
+// Kept for selectable text: the browser's print dialog → "另存为 PDF".
+function printList() {
 	const list = exportList();
 	if (!list) return;
 	$('print-meta').textContent = `共 ${list.length} 个词 · 导出于 ${todayStamp()}`;
@@ -490,6 +640,7 @@ $('word').addEventListener('click', reveal);
 $('btn-copy').addEventListener('click', copyCollected);
 $('btn-word').addEventListener('click', exportWord);
 $('btn-pdf').addEventListener('click', exportPdf);
+$('btn-print').addEventListener('click', printList);
 $('btn-transfer-all').addEventListener('click', markAllTransferred);
 $('btn-export').addEventListener('click', exportState);
 $('btn-reset').addEventListener('click', resetState);

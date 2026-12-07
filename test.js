@@ -7,6 +7,7 @@ const {
 	escapeHtml,
 	wordRowsHtml,
 	buildDocx,
+	buildPdf,
 } = require('./src/logic.js');
 
 // parseData is the test-side shorthand for "text -> runtime pool".
@@ -181,6 +182,34 @@ const tail = bytes.slice(bytes.length - 22);
 assert.equal(tail[0], 0x50); // end-of-central-directory record
 assert.equal(tail[3], 0x06);
 assert.equal(new DataView(tail.buffer).getUint16(8, true), 3); // three parts
+
+// --- PDF: one JPEG page per page, wrapped in a minimal PDF ---
+const fakeJpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 0xff, 0xd9]);
+const pdf = buildPdf([
+	{ jpeg: fakeJpeg, width: 1240, height: 1754 },
+	{ jpeg: fakeJpeg, width: 1240, height: 1754 },
+]);
+assert.ok(pdf instanceof Uint8Array);
+const pdfText = Buffer.from(pdf).toString('latin1');
+assert.ok(pdfText.startsWith('%PDF-1.4'));
+assert.ok(pdfText.indexOf('/Count 2') > 0);
+assert.ok(pdfText.indexOf('/Filter /DCTDecode') > 0);
+assert.ok(pdfText.indexOf('/MediaBox [0 0 595.28 841.89]') > 0);
+assert.ok(pdfText.trimEnd().endsWith('%%EOF'));
+
+// every xref offset must land on its own "N 0 obj" header
+const startxref = Number(/startxref\n(\d+)/.exec(pdfText)[1]);
+const xref = pdfText.slice(startxref);
+const entries = xref.split('\n').slice(3); // "xref", "0 N", then the entries
+let seen = 0;
+for (let id = 1; id <= 7; id++) {
+	const entry = entries[id - 1];
+	const off = Number(entry.slice(0, 10));
+	if (!off) continue;
+	seen++;
+	assert.equal(pdfText.slice(off, off + `${id} 0 obj`.length), `${id} 0 obj`, `xref offset for object ${id}`);
+}
+assert.ok(seen >= 5, `checked ${seen} objects`);
 
 // --- pickNext: uniform over the undecided rest ---
 // Four words, 4000 draws: each should land near 1000.
