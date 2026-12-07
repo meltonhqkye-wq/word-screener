@@ -1325,9 +1325,11 @@ function wrapLines(ctx, text, maxW) {
 	return out.length ? out : [''];
 }
 
-// Five word/meaning pairs per row. Within a pair the word sits in a fixed-width
+// Four word/meaning pairs per row. Within a pair the word sits in a fixed-width
 // sub-column and the meaning in the next, so every word lines up vertically and
-// every meaning does too — that is what keeps a dense sheet readable.
+// every meaning does too — that is what keeps a dense sheet readable. No rules:
+// the earlier grid lines made the page look like a form, so layout relies on
+// fixed columns and whitespace only.
 async function renderPdfPages(list) {
 	const CW = PDF_W - PDF_MARGIN * 2;
 	const pairW = CW / PDF_COLS;
@@ -1377,19 +1379,6 @@ async function renderPdfPages(list) {
 			c.dl.forEach((ln, k) => ctx.fillText(ln, x + wordW + 4, y + PDF_PAD + k * PDF_LINE));
 		});
 
-		ctx.strokeStyle = '#e8e8e8';
-		ctx.lineWidth = 1;
-		for (let i = 1; i < PDF_COLS; i++) {
-			const x = Math.round(PDF_MARGIN + i * pairW) + 0.5;
-			ctx.beginPath();
-			ctx.moveTo(x, y);
-			ctx.lineTo(x, y + rowH);
-			ctx.stroke();
-		}
-		ctx.beginPath();
-		ctx.moveTo(PDF_MARGIN, y + rowH + 0.5);
-		ctx.lineTo(PDF_MARGIN + CW, y + rowH + 0.5);
-		ctx.stroke();
 		y += rowH;
 	}
 	canvases.push(canvas);
