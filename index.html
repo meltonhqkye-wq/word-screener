@@ -111,6 +111,19 @@
 	}
 	#toast.show { opacity: 1; transform: translate(-50%, 0); }
 	body.dragging #card { outline: 2px dashed var(--accent); outline-offset: 4px; }
+	@media (max-width: 430px) {
+		main, header { padding: 0 0.75rem; }
+		header { gap: 0.5rem; }
+		#card { margin-top: 1rem; padding: 1.5rem 1rem; }
+		#word { font-size: 2rem; }
+		#controls { gap: 0.4rem; }
+		#controls button { font-size: 0.95rem; padding: 0.9rem 0.2rem; }
+		#secondary { gap: 0.4rem; }
+		#secondary button { padding: 0.5rem 0.9rem; }
+		kbd { display: none; }
+		table#stats td { padding-right: 1rem; }
+		.actions { gap: 0.5rem; }
+	}
 </style>
 </head>
 <body>
@@ -182,7 +195,8 @@
 			<code>word,meaning</code> —— 列序随意，只要第一行写了列名
 		</p>
 		<p class="pool-meta">
-			多出来的列会被忽略，不会影响词本身。重复的词只保留第一次出现的写法。
+			多出来的列会被忽略，不会影响词本身。同一个词出现多次时，释义会拼接到一起，
+			写法取第一次出现的那种。
 		</p>
 		<p class="pool-meta">
 			释义列会被直接显示，<b>全程不联网</b>；词表里没写释义，就没有释义可看。
@@ -330,9 +344,43 @@ function pickMeaning(cells, skipCol) {
 	return best;
 }
 
+// A word list often lists a word once per sense ("bump  v. 颠簸" and
+// "bump  v. 撞上"). Keeping only the first line would silently throw the other
+// meanings away, so later lines are folded into the same entry instead.
+// A shared part-of-speech tag is written once ("v. 颠簸；撞上"), and senses that
+// are already present in any spelling are not repeated.
+const POS_TAG = /^(?:adj|adv|prep|pron|conj|interj|num|art|vt|vi|v|n|a)\.\s*/i;
+const DEF_SEP = /[；;，,、]/;
+
+const defKey = (s) => s.replace(/\s+/g, '').trim();
+
+function mergeDef(base, extra) {
+	if (!extra) return base;
+	const b = String(base || '').replace(/…$/, ''); // a previously truncated tail
+	if (!b) return extra;
+	const tb = POS_TAG.exec(b);
+	const te = POS_TAG.exec(extra);
+	const head = tb ? tb[0] : '';
+	const body = head ? b.slice(head.length) : b;
+	const extraBody = te ? extra.slice(te[0].length) : extra;
+
+	const have = new Set(body.split(DEF_SEP).map(defKey).filter(Boolean));
+	const fresh = extraBody.split(DEF_SEP).map((s) => s.trim()).filter((s) => s && !have.has(defKey(s)));
+	if (!fresh.length) return b; // every sense was already there
+
+	// Same (or absent) part of speech: append only the new senses.
+	// A different tag is kept whole, so "vi." is not silently turned into "v.".
+	if (!te || (head && te[0].trim() === head.trim())) return b + '；' + fresh.join('；');
+	return b + '；' + extra;
+}
+
+function capDef(s) {
+	return s.length > MAX_DEF_LEN ? s.slice(0, MAX_DEF_LEN).trim() + '…' : s;
+}
+
 // Accepts, per line: "word", "word, meaning" and any of those with extra
-// columns, plus a header row naming them. Returns the entries plus a count of
-// skipped lines for the import summary.
+// columns, plus a header row naming them. Returns the entries plus counts of
+// skipped lines and of repeated lines folded into an existing entry.
 //
 // Frequency columns are tolerated but ignored: a "word,2.3" or
 // "word,pknown,zipf" list still imports, the numbers are simply dropped.
@@ -345,8 +393,9 @@ function parseWordList(text) {
 
 	const sep = detectSep(lines);
 	const entries = [];
-	const seen = new Set();
+	const byKey = new Map();
 	let skipped = 0;
+	let merged = 0;
 
 	let start = 0;
 	let wordCol = 0;
@@ -415,21 +464,28 @@ function parseWordList(text) {
 		}
 
 		def = def.replace(/\s+/g, ' ').trim();
-		if (def.length > MAX_DEF_LEN) def = def.slice(0, MAX_DEF_LEN).trim() + '…';
 		if (def.toLowerCase() === word.toLowerCase()) def = '';
 
 		const key = word.toLowerCase();
-		if (seen.has(key)) {
-			skipped++;
+		const existing = byKey.get(key);
+		if (existing) {
+			// Same word again: fold its meaning in rather than dropping the line.
+			const before = existing.def || '';
+			const after = capDef(mergeDef(before, def));
+			if (after !== before) {
+				if (after) existing.def = after;
+				else delete existing.def;
+			}
+			merged++;
 			continue;
 		}
-		seen.add(key);
 		const entry = { word };
-		if (def) entry.def = def; // omitted when empty, so huge lists stay small
+		if (def) entry.def = capDef(def); // omitted when empty, so huge lists stay small
+		byKey.set(key, entry);
 		entries.push(entry);
 	}
 
-	return { entries, skipped };
+	return { entries, skipped, merged };
 }
 
 // ---------- draw ----------
@@ -518,7 +574,7 @@ function storePool(p) {
 
 function importWordList(file) {
 	file.text().then((text) => {
-		const { entries, skipped } = parseWordList(text);
+		const { entries, skipped, merged } = parseWordList(text);
 		if (!entries.length) {
 			alert(
 				`“${file.name}”里没有找到可用的词。\n\n` +
@@ -562,6 +618,7 @@ function importWordList(file) {
 
 		let msg = `已载入 ${entries.length.toLocaleString()} 个词`;
 		if (!p.entries.some((e) => e.def)) msg += ' · 无释义列';
+		if (merged) msg += ` · 合并 ${merged.toLocaleString()} 行重复词`;
 		if (skipped) msg += ` · 跳过 ${skipped.toLocaleString()} 行`;
 		if (carried) msg += ` · 匹配到 ${carried.toLocaleString()} 条已有记录`;
 		toast(msg);

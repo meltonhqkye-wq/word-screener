@@ -116,9 +116,43 @@ function pickMeaning(cells, skipCol) {
 	return best;
 }
 
+// A word list often lists a word once per sense ("bump  v. 颠簸" and
+// "bump  v. 撞上"). Keeping only the first line would silently throw the other
+// meanings away, so later lines are folded into the same entry instead.
+// A shared part-of-speech tag is written once ("v. 颠簸；撞上"), and senses that
+// are already present in any spelling are not repeated.
+const POS_TAG = /^(?:adj|adv|prep|pron|conj|interj|num|art|vt|vi|v|n|a)\.\s*/i;
+const DEF_SEP = /[；;，,、]/;
+
+const defKey = (s) => s.replace(/\s+/g, '').trim();
+
+function mergeDef(base, extra) {
+	if (!extra) return base;
+	const b = String(base || '').replace(/…$/, ''); // a previously truncated tail
+	if (!b) return extra;
+	const tb = POS_TAG.exec(b);
+	const te = POS_TAG.exec(extra);
+	const head = tb ? tb[0] : '';
+	const body = head ? b.slice(head.length) : b;
+	const extraBody = te ? extra.slice(te[0].length) : extra;
+
+	const have = new Set(body.split(DEF_SEP).map(defKey).filter(Boolean));
+	const fresh = extraBody.split(DEF_SEP).map((s) => s.trim()).filter((s) => s && !have.has(defKey(s)));
+	if (!fresh.length) return b; // every sense was already there
+
+	// Same (or absent) part of speech: append only the new senses.
+	// A different tag is kept whole, so "vi." is not silently turned into "v.".
+	if (!te || (head && te[0].trim() === head.trim())) return b + '；' + fresh.join('；');
+	return b + '；' + extra;
+}
+
+function capDef(s) {
+	return s.length > MAX_DEF_LEN ? s.slice(0, MAX_DEF_LEN).trim() + '…' : s;
+}
+
 // Accepts, per line: "word", "word, meaning" and any of those with extra
-// columns, plus a header row naming them. Returns the entries plus a count of
-// skipped lines for the import summary.
+// columns, plus a header row naming them. Returns the entries plus counts of
+// skipped lines and of repeated lines folded into an existing entry.
 //
 // Frequency columns are tolerated but ignored: a "word,2.3" or
 // "word,pknown,zipf" list still imports, the numbers are simply dropped.
@@ -131,8 +165,9 @@ function parseWordList(text) {
 
 	const sep = detectSep(lines);
 	const entries = [];
-	const seen = new Set();
+	const byKey = new Map();
 	let skipped = 0;
+	let merged = 0;
 
 	let start = 0;
 	let wordCol = 0;
@@ -201,21 +236,28 @@ function parseWordList(text) {
 		}
 
 		def = def.replace(/\s+/g, ' ').trim();
-		if (def.length > MAX_DEF_LEN) def = def.slice(0, MAX_DEF_LEN).trim() + '…';
 		if (def.toLowerCase() === word.toLowerCase()) def = '';
 
 		const key = word.toLowerCase();
-		if (seen.has(key)) {
-			skipped++;
+		const existing = byKey.get(key);
+		if (existing) {
+			// Same word again: fold its meaning in rather than dropping the line.
+			const before = existing.def || '';
+			const after = capDef(mergeDef(before, def));
+			if (after !== before) {
+				if (after) existing.def = after;
+				else delete existing.def;
+			}
+			merged++;
 			continue;
 		}
-		seen.add(key);
 		const entry = { word };
-		if (def) entry.def = def; // omitted when empty, so huge lists stay small
+		if (def) entry.def = capDef(def); // omitted when empty, so huge lists stay small
+		byKey.set(key, entry);
 		entries.push(entry);
 	}
 
-	return { entries, skipped };
+	return { entries, skipped, merged };
 }
 
 // ---------- draw ----------

@@ -65,7 +65,7 @@ function storePool(p) {
 
 function importWordList(file) {
 	file.text().then((text) => {
-		const { entries, skipped } = parseWordList(text);
+		const { entries, skipped, merged } = parseWordList(text);
 		if (!entries.length) {
 			alert(
 				`“${file.name}”里没有找到可用的词。\n\n` +
@@ -109,6 +109,7 @@ function importWordList(file) {
 
 		let msg = `已载入 ${entries.length.toLocaleString()} 个词`;
 		if (!p.entries.some((e) => e.def)) msg += ' · 无释义列';
+		if (merged) msg += ` · 合并 ${merged.toLocaleString()} 行重复词`;
 		if (skipped) msg += ` · 跳过 ${skipped.toLocaleString()} 行`;
 		if (carried) msg += ` · 匹配到 ${carried.toLocaleString()} 条已有记录`;
 		toast(msg);

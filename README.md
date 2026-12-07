@@ -39,9 +39,15 @@ Supported input — UTF-8, one entry per line; blank lines and lines starting wi
 
 Comma, semicolon and tab are all detected. Extra columns are dropped, so a list
 carrying frequencies, prevalence or raw counts imports fine and only the word and
-its meaning are kept. Duplicate words are dropped (case-insensitively, first
-spelling wins), and lines that clearly aren't words — pasted sentences, stray
+its meaning are kept. Lines that clearly aren't words — pasted sentences, stray
 numbers — are skipped and counted in the import summary.
+
+A word listed more than once is folded into a single entry: the first spelling
+wins and the later meanings are appended, because lists built from exam
+vocabularies typically repeat a word once per part of speech or sense
+(`bump v. 颠簸` / `bump v. 撞上`). A repeated part-of-speech tag is written once
+and senses already present are not repeated, so the result reads
+`v. 颠簸；撞上` rather than three near-identical lines.
 
 The meaning column is optional but easy to add: name it `meaning`, `definition`,
 `释义`, `词义`, `中文` or similar. Without a header the parser guesses — it skips

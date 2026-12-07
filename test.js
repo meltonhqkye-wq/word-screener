@@ -83,14 +83,40 @@ assert.equal(r.entries[0].word, 'term');
 
 // --- parseWordList: multi-word entries keep their space ---
 r = parseWordList('ice cream\nice cream');
-assert.equal(r.entries.length, 1); // duplicate after lowercasing
+assert.equal(r.entries.length, 1); // repeated spelling folds into one entry
+assert.equal(r.merged, 1);
 assert.equal(r.entries[0].word, 'ice cream');
+
+// --- repeated words merge their meanings instead of losing them ---
+r = parseWordList('bump\tv. 颠簸\nbump\tv. 撞上\nbump\tvi. 碰，撞');
+assert.equal(r.entries.length, 1);
+assert.equal(r.merged, 2);
+assert.equal(r.entries[0].def, 'v. 颠簸；撞上；vi. 碰，撞');
+
+// the same sense twice is not repeated
+r = parseWordList('abandon,放弃\nabandon,放弃');
+assert.equal(r.entries.length, 1);
+assert.equal(r.entries[0].def, '放弃');
+
+// a sense already present is not appended again, in any punctuation
+r = parseWordList('virtual,虚拟的；事实上的\nvirtual,事实上的，实际上的');
+assert.equal(r.entries[0].def, '虚拟的；事实上的；实际上的');
+
+r = parseWordList('vital,adj. 重要的\nvital,adj. 重要的');
+assert.equal(r.entries[0].def, 'adj. 重要的');
+
+// a repeated word with no meanings stays a plain entry
+r = parseWordList('abandon\nabandon');
+assert.equal(r.entries.length, 1);
+assert.equal(r.merged, 1);
+assert.equal(r.entries[0].def, undefined);
 
 // --- parseWordList: comments, blanks, duplicates, junk ---
 r = parseWordList('# my list\n\nabandon\n  abandon  \nABANDON\nok\nhello world this is a sentence that should be skipped');
 assert.equal(r.entries.length, 2); // abandon, ok
 assert.equal(r.entries[0].word, 'abandon');
-assert.ok(r.skipped >= 3); // dupes + the sentence
+assert.equal(r.skipped, 1); // just the sentence
+assert.equal(r.merged, 2); // the two repeat spellings
 
 // --- parseWordList: CJK ---
 // Words and idioms pass; a pasted paragraph (no spaces, one token) does not.
