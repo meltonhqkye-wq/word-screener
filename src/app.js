@@ -380,15 +380,22 @@ function exportWord() {
 // is wrapped in a PDF by buildPdf(). The text is an image: readable and
 // printable, but not selectable — "打印" stays for that.
 
-const PDF_W = 1240; // ~150 dpi A4
+// Portrait A4, four pairs across: five needed more width than a portrait page has,
+// which forced long words to break mid-word.
+const PDF_W = 1240; // ~150 dpi A4 portrait
 const PDF_H = 1754;
 const PDF_MARGIN = 64;
+const PDF_PAGE = [595.28, 841.89]; // points, A4 portrait
 const PDF_FONT = '"Microsoft YaHei", "PingFang SC", "Hiragino Sans GB", sans-serif';
-const PDF_LINE = 30;
-const PDF_PAD = 10;
+const PDF_LINE = 22;
+const PDF_PAD = 6;
+const PDF_SIZE = 16; // ~7.7pt — small, so four pairs fit with room to spare
+const PDF_COLS = 4;
 
 // Latin runs stay whole, CJK breaks anywhere, and closing punctuation never
-// starts a line — it hangs at the end of the previous one instead.
+// starts a line — it hangs at the end of the previous one instead. A single word
+// wider than the cell is split by character so it can never run into its
+// neighbour's meaning.
 const NO_LINE_START = /^[，。、；：！？）》」』】%…]/;
 
 function wrapLines(ctx, text, maxW) {
@@ -417,16 +424,34 @@ function wrapLines(ctx, text, maxW) {
 		} else line += t;
 	}
 	if (line.trim()) lines.push(line.replace(/\s+$/, ''));
-	return lines.length ? lines : [''];
+
+	// safety net: hard-break anything still wider than the cell
+	const out = [];
+	for (const ln of lines) {
+		if (ctx.measureText(ln).width <= maxW) {
+			out.push(ln);
+			continue;
+		}
+		let cur = '';
+		for (const ch of ln) {
+			if (cur && ctx.measureText(cur + ch).width > maxW) {
+				out.push(cur);
+				cur = ch;
+			} else cur += ch;
+		}
+		if (cur) out.push(cur);
+	}
+	return out.length ? out : [''];
 }
 
-// Only the two columns the reader cares about: word, meaning. No title, no date,
-// no numbering, no header row — on every page the list starts straight away.
+// Five word/meaning pairs per row. Within a pair the word sits in a fixed-width
+// sub-column and the meaning in the next, so every word lines up vertically and
+// every meaning does too — that is what keeps a dense sheet readable.
 async function renderPdfPages(list) {
 	const CW = PDF_W - PDF_MARGIN * 2;
-	const w0 = Math.round(CW * 0.32);
-	const widths = [w0, CW - w0];
-	const xs = [PDF_MARGIN, PDF_MARGIN + w0];
+	const pairW = CW / PDF_COLS;
+	const wordW = Math.round(pairW * 0.52);
+	const defW = Math.round(pairW) - wordW;
 	const canvases = [];
 	let canvas = null;
 	let ctx = null;
@@ -444,27 +469,45 @@ async function renderPdfPages(list) {
 	};
 
 	newPage();
-	for (let i = 0; i < list.length; i++) {
-		const w = list[i];
-		ctx.font = `600 22px ${PDF_FONT}`;
-		const wordLines = wrapLines(ctx, w.word, widths[0] - 16);
-		ctx.font = `22px ${PDF_FONT}`;
-		const defLines = wrapLines(ctx, w.def || '', widths[1] - 16);
-		const rowH = Math.max(wordLines.length, defLines.length, 1) * PDF_LINE + PDF_PAD * 2;
+	for (let start = 0; start < list.length; start += PDF_COLS) {
+		const slice = list.slice(start, start + PDF_COLS);
+		let lines = 1;
+		const cells = slice.map((w) => {
+			ctx.font = `600 ${PDF_SIZE}px ${PDF_FONT}`;
+			const wl = wrapLines(ctx, w.word, wordW - 10);
+			ctx.font = `${PDF_SIZE}px ${PDF_FONT}`;
+			const dl = wrapLines(ctx, w.def || '', defW - 10);
+			lines = Math.max(lines, wl.length, dl.length);
+			return { wl, dl };
+		});
+		const rowH = lines * PDF_LINE + PDF_PAD * 2;
 		if (y + rowH > PDF_H - PDF_MARGIN) {
 			canvases.push(canvas);
 			newPage();
 		}
-		ctx.font = `600 22px ${PDF_FONT}`;
-		ctx.fillStyle = '#111';
-		wordLines.forEach((ln, k) => ctx.fillText(ln, xs[0] + 8, y + PDF_PAD + k * PDF_LINE));
-		ctx.font = `22px ${PDF_FONT}`;
-		ctx.fillStyle = '#222';
-		defLines.forEach((ln, k) => ctx.fillText(ln, xs[1] + 8, y + PDF_PAD + k * PDF_LINE));
-		ctx.strokeStyle = '#e5e5e5';
+
+		cells.forEach((c, i) => {
+			const x = PDF_MARGIN + i * pairW;
+			ctx.font = `600 ${PDF_SIZE}px ${PDF_FONT}`;
+			ctx.fillStyle = '#111';
+			c.wl.forEach((ln, k) => ctx.fillText(ln, x + 4, y + PDF_PAD + k * PDF_LINE));
+			ctx.font = `${PDF_SIZE}px ${PDF_FONT}`;
+			ctx.fillStyle = '#444';
+			c.dl.forEach((ln, k) => ctx.fillText(ln, x + wordW + 4, y + PDF_PAD + k * PDF_LINE));
+		});
+
+		ctx.strokeStyle = '#e8e8e8';
+		ctx.lineWidth = 1;
+		for (let i = 1; i < PDF_COLS; i++) {
+			const x = Math.round(PDF_MARGIN + i * pairW) + 0.5;
+			ctx.beginPath();
+			ctx.moveTo(x, y);
+			ctx.lineTo(x, y + rowH);
+			ctx.stroke();
+		}
 		ctx.beginPath();
-		ctx.moveTo(PDF_MARGIN, y + rowH);
-		ctx.lineTo(PDF_MARGIN + CW, y + rowH);
+		ctx.moveTo(PDF_MARGIN, y + rowH + 0.5);
+		ctx.lineTo(PDF_MARGIN + CW, y + rowH + 0.5);
 		ctx.stroke();
 		y += rowH;
 	}
@@ -490,7 +533,7 @@ async function exportPdf() {
 	toast('正在生成 PDF…');
 	try {
 		const pages = await renderPdfPages(list);
-		const blob = new Blob([buildPdf(pages)], { type: 'application/pdf' });
+		const blob = new Blob([buildPdf(pages, PDF_PAGE)], { type: 'application/pdf' });
 		offerDownload(blob, `单词本-${stamp}.pdf`);
 		toast(`PDF 已生成（${pages.length} 页）· 没自动下载就点下方链接`);
 	} catch (e) {

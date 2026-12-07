@@ -138,12 +138,17 @@
 		html, body { background: #fff; color: #000; }
 		body > *:not(#print-area) { display: none !important; }
 		#print-area { display: block !important; }
-		#print-area table { border-collapse: collapse; width: 100%; }
-		#print-area td {
-			border-bottom: 0.5pt solid #ccc; padding: 5pt 7pt;
-			vertical-align: top; text-align: left; font-size: 10.5pt;
+		#print-area table {
+			border-collapse: collapse; width: 100%; table-layout: fixed;
+			font-size: 8pt; line-height: 1.35;
 		}
-		#print-area td.w { width: 32%; font-weight: 600; }
+		#print-area td {
+			border: 0.5pt solid #d0d0d0; padding: 1.5pt 3pt;
+			vertical-align: top; text-align: left;
+			overflow-wrap: anywhere;
+		}
+		#print-area td.w { width: 13.75%; font-weight: 600; }
+		#print-area td.d { width: 11.25%; }
 		#print-area tr { page-break-inside: avoid; }
 	}
 </style>

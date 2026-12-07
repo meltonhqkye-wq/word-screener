@@ -84,6 +84,11 @@ r = parseWordList('abandon,abandon\nfloccinaucinihilipilification,' + 'x'.repeat
 assert.equal(r.entries[0].def, undefined);
 assert.ok(r.entries[1].def.length <= 301);
 
+// spaces between Chinese characters are formatting noise, not content
+r = parseWordList('defy,违背； 向…挑战； 违抗\nkeep,keep it');
+assert.equal(r.entries[0].def, '违背；向…挑战；违抗');
+assert.equal(r.entries[1].def, 'keep it'); // a Latin space is left alone
+
 // --- parseWordList: a word that looks like a header is kept when it's alone ---
 r = parseWordList('term\ndatum');
 assert.equal(r.entries.length, 2);
@@ -152,11 +157,20 @@ const rows = wordRowsHtml([
 	{ word: 'bump', def: 'v. 颠簸；撞上' },
 	{ word: 'a&b', def: '' },
 ]);
-assert.equal((rows.match(/<tr>/g) || []).length, 2);
-assert.equal((rows.match(/<td/g) || []).length, 4); // two cells per row, no number column
-assert.ok(rows.indexOf('class="n"') < 0);
+assert.equal((rows.match(/<tr>/g) || []).length, 1); // two words fit in one row of four
+assert.equal((rows.match(/<td/g) || []).length, 8); // four pairs, padded
+assert.ok(rows.indexOf('<td class="w">bump</td><td class="d">v. 颠簸；撞上</td>') >= 0);
 assert.ok(rows.indexOf('a&amp;b') >= 0); // escaped
-assert.ok(rows.indexOf('<td class="d"></td>') >= 0); // missing meaning -> empty cell
+assert.ok(rows.indexOf('class="n"') < 0); // no number column
+
+// six words -> two rows, the second padded to four pairs
+const twoRows = wordRowsHtml(
+	Array.from({ length: 6 }, (_, i) => ({ word: `w${i}`, def: `义${i}` }))
+);
+assert.equal((twoRows.match(/<tr>/g) || []).length, 2);
+assert.equal((twoRows.match(/<td/g) || []).length, 16);
+// each word is immediately followed by its own meaning
+assert.ok(twoRows.indexOf('<td class="w">w5</td><td class="d">义5</td>') >= 0);
 
 // A real .docx is a ZIP of OOXML parts — an HTML file named .doc shows up as
 // garbage in every viewer that does not sniff the content.
@@ -170,16 +184,19 @@ const bytes = buildDocx(
 assert.ok(bytes instanceof Uint8Array);
 assert.equal(bytes[0], 0x50); // "PK"
 assert.equal(bytes[1], 0x4b);
-const raw = Buffer.from(bytes).toString('latin1');
+// every part of a .docx is XML text, so decode as UTF-8 (latin1 would mangle Chinese)
+const raw = Buffer.from(bytes).toString('utf8');
 assert.ok(raw.indexOf('[Content_Types].xml') >= 0);
 assert.ok(raw.indexOf('_rels/.rels') >= 0);
 assert.ok(raw.indexOf('word/document.xml') >= 0);
 assert.ok(raw.indexOf('wordprocessingml/2006/main') >= 0); // OOXML namespace
 assert.ok(raw.indexOf('<w:tblHeader/>') < 0); // no header row
 assert.ok(raw.indexOf('<w:tblBorders') >= 0);
-assert.equal((raw.match(/<w:gridCol /g) || []).length, 2); // two columns
+assert.equal((raw.match(/<w:gridCol /g) || []).length, 8); // four pairs
 assert.ok(raw.indexOf('a&lt;b&amp;c') >= 0); // XML-escaped
 assert.ok(raw.indexOf('共 1 个词') < 0); // no title/date line
+// the word cell is immediately followed by its own meaning
+assert.ok(/<w:t xml:space="preserve">bump<\/w:t>.{0,400}<w:t xml:space="preserve">v\. 颠簸；撞上/.test(raw));
 assert.ok(Buffer.from(bytes).includes(Buffer.from('v. 颠簸；撞上', 'utf8'))); // stored uncompressed
 const tail = bytes.slice(bytes.length - 22);
 assert.equal(tail[0], 0x50); // end-of-central-directory record
@@ -199,6 +216,7 @@ assert.ok(pdfText.indexOf('/Count 2') > 0);
 assert.ok(pdfText.indexOf('/Filter /DCTDecode') > 0);
 assert.ok(pdfText.indexOf('/MediaBox [0 0 595.28 841.89]') > 0);
 assert.ok(pdfText.trimEnd().endsWith('%%EOF'));
+
 
 // every xref offset must land on its own "N 0 obj" header
 const startxref = Number(/startxref\n(\d+)/.exec(pdfText)[1]);

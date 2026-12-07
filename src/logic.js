@@ -248,7 +248,13 @@ function parseWordList(text) {
 			continue;
 		}
 
-		def = def.replace(/\s+/g, ' ').trim();
+		// Collapse runs of whitespace, then drop spaces that sit between two CJK
+		// characters — lists often carry "违背； 违抗" and that stray space makes the
+		// meaning wrap onto an extra line for no reason.
+		def = def
+			.replace(/\s+/g, ' ')
+			.replace(/(?<=[\u2e80-\u9fff\uf900-\ufaff\uff00-\uffef])\s+(?=[\u2e80-\u9fff\uf900-\ufaff\uff00-\uffef])/g, '')
+			.trim();
 		if (def.toLowerCase() === word.toLowerCase()) def = '';
 
 		const key = word.toLowerCase();
@@ -294,16 +300,24 @@ function escapeHtml(s) {
 	})[c]);
 }
 
-// One table row per word — word and meaning, nothing else. Used by the print
-// view the browser turns into a PDF.
+// Rows of four word/meaning pairs, padded so the grid stays rectangular. Used by
+// the print view the browser turns into a PDF.
+const HTML_PAIRS = 4;
+
 function wordRowsHtml(words) {
-	return words
-		.map(
-			(w) =>
-				`<tr><td class="w">${escapeHtml(w.word)}</td>` +
-				`<td class="d">${escapeHtml(w.def || '')}</td></tr>`
-		)
-		.join('');
+	const rows = [];
+	for (let i = 0; i < words.length; i += HTML_PAIRS) {
+		const slice = words.slice(i, i + HTML_PAIRS);
+		let cells = '';
+		for (const w of slice) {
+			cells +=
+				`<td class="w">${escapeHtml(w.word)}</td>` +
+				`<td class="d">${escapeHtml(w.def || '')}</td>`;
+		}
+		for (let k = slice.length; k < HTML_PAIRS; k++) cells += '<td class="w"></td><td class="d"></td>';
+		rows.push(`<tr>${cells}</tr>`);
+	}
+	return rows.join('');
 }
 
 // ---------- .docx (OOXML) ----------
@@ -415,7 +429,7 @@ function zipStore(files) {
 
 const DOCX_FONT = '<w:rFonts w:ascii="Calibri" w:eastAsia="Microsoft YaHei" w:hAnsi="Calibri"/>';
 const DOCX_BORDERS = ['top', 'left', 'bottom', 'right', 'insideH', 'insideV']
-	.map((s) => `<w:${s} w:val="single" w:sz="4" w:space="0" w:color="999999"/>`)
+	.map((s) => `<w:${s} w:val="single" w:sz="4" w:space="0" w:color="cccccc"/>`)
 	.join('');
 
 function docxCell(text, o) {
@@ -434,28 +448,41 @@ function docxCell(text, o) {
 	);
 }
 
-// Returns the .docx as bytes. Two columns only — word, meaning — with no title,
-// no date and no numbering, matching the PDF and print output.
+// Returns the .docx as bytes. Four word/meaning pairs per row, two columns per
+// pair, small type — no title, date, numbering or header row. The last row is
+// padded with empty cells so the grid stays rectangular.
+const DOCX_PAIRS = 4;
+const DOCX_WORD_W = 1300; // dxa, ~2.3 cm
+const DOCX_DEF_W = 1200;
+
 function buildDocx(words) {
-	const rows = words
-		.map(
-			(w) =>
-				'<w:tr>' +
-				docxCell(w.word, { w: 3200, bold: true }) +
-				docxCell(w.def || '', { w: 6800 }) +
-				'</w:tr>'
-		)
-		.join('');
+	const rows = [];
+	for (let i = 0; i < words.length; i += DOCX_PAIRS) {
+		const slice = words.slice(i, i + DOCX_PAIRS);
+		let cells = '';
+		for (const w of slice) {
+			cells += docxCell(w.word, { w: DOCX_WORD_W, bold: true, sz: 16 });
+			cells += docxCell(w.def || '', { w: DOCX_DEF_W, sz: 16 });
+		}
+		for (let k = slice.length; k < DOCX_PAIRS; k++) {
+			cells += docxCell('', { w: DOCX_WORD_W, sz: 16 });
+			cells += docxCell('', { w: DOCX_DEF_W, sz: 16 });
+		}
+		rows.push(`<w:tr>${cells}</w:tr>`);
+	}
 
 	const document =
 		'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
 		'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' +
 		'<w:tbl><w:tblPr><w:tblW w:w="10000" w:type="dxa"/>' +
 		`<w:tblBorders>${DOCX_BORDERS}</w:tblBorders>` +
-		'<w:tblCellMar><w:top w:w="60" w:type="dxa"/><w:left w:w="100" w:type="dxa"/>' +
-		'<w:bottom w:w="60" w:type="dxa"/><w:right w:w="100" w:type="dxa"/></w:tblCellMar></w:tblPr>' +
-		'<w:tblGrid><w:gridCol w:w="3200"/><w:gridCol w:w="6800"/></w:tblGrid>' +
-		rows +
+		'<w:tblCellMar><w:top w:w="20" w:type="dxa"/><w:left w:w="80" w:type="dxa"/>' +
+		'<w:bottom w:w="20" w:type="dxa"/><w:right w:w="80" w:type="dxa"/></w:tblCellMar></w:tblPr>' +
+		'<w:tblGrid>' +
+		'<w:gridCol w:w="1300"/><w:gridCol w:w="1200"/><w:gridCol w:w="1300"/><w:gridCol w:w="1200"/>' +
+		'<w:gridCol w:w="1300"/><w:gridCol w:w="1200"/><w:gridCol w:w="1300"/><w:gridCol w:w="1200"/>' +
+		'</w:tblGrid>' +
+		rows.join('') +
 		'</w:tbl>' +
 		// Word wants a paragraph after a table that ends the body.
 		'<w:p/>' +
@@ -495,9 +522,11 @@ function buildDocx(words) {
 // get selectable text.
 
 // pages: [{ jpeg: Uint8Array, width: number, height: number }] -> PDF bytes.
+// pageSize is [width, height] in points; A4 portrait by default.
 const PDF_A4 = [595.28, 841.89];
 
-function buildPdf(pages) {
+function buildPdf(pages, pageSize) {
+	const [pw, ph] = pageSize || PDF_A4;
 	const enc = new TextEncoder();
 	const chunks = [];
 	const offsets = [0]; // object 0 is the free head of the xref chain
@@ -535,7 +564,7 @@ function buildPdf(pages) {
 		const p = pages[i];
 		startObj(
 			pageIds[i],
-			`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PDF_A4[0]} ${PDF_A4[1]}] ` +
+			`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pw} ${ph}] ` +
 				`/Resources << /XObject << /Im0 ${imgIds[i]} 0 R >> >> /Contents ${contentIds[i]} 0 R >>`
 		);
 
@@ -548,7 +577,7 @@ function buildPdf(pages) {
 		push(p.jpeg);
 		pushText('\nendstream\nendobj\n');
 
-		const cmd = `q\n${PDF_A4[0]} 0 0 ${PDF_A4[1]} 0 0 cm\n/Im0 Do\nQ\n`;
+		const cmd = `q\n${pw} 0 0 ${ph} 0 0 cm\n/Im0 Do\nQ\n`;
 		offsets[contentIds[i]] = length;
 		pushText(
 			`${contentIds[i]} 0 obj\n<< /Length ${enc.encode(cmd).length} >>\nstream\n${cmd}\nendstream\nendobj\n`

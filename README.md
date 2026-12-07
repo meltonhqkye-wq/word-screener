@@ -59,9 +59,12 @@ translation starts, while `ice cream` stays a single entry.
 
 ### Exporting the collected words
 
-The Collected tab exports the unknown words three ways. All of them contain the
-two columns only — word and meaning. No title, no date, no numbering, no header
-row, because the export is meant to be read or printed, not filed.
+The Collected tab exports the unknown words three ways. All of them show only the
+word and its meaning — no title, no date, no numbering, no header row — laid out
+as **four pairs per row** on portrait A4, in small type, because the export is
+meant to be read or printed rather than filed. Every word keeps its own meaning
+in the same cell, so nothing can drift out of alignment; rows are padded to four
+pairs so the grid stays rectangular.
 
 | Button | What you get |
 | --- | --- |
