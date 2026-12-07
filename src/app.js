@@ -334,6 +334,33 @@ function exportList() {
 	return list;
 }
 
+// Some embedded browsers ignore a download triggered by a detached anchor, and a
+// few block programmatic downloads outright. So: append the anchor to the page
+// (that alone fixes most cases), then leave a real link the user can click, since
+// a click on an actual anchor is the one thing every browser honours.
+let lastBlobUrl = null;
+
+function offerDownload(blob, filename) {
+	lastBlobUrl && URL.revokeObjectURL(lastBlobUrl);
+	const url = URL.createObjectURL(blob);
+	lastBlobUrl = url;
+
+	const a = document.createElement('a');
+	a.href = url;
+	a.download = filename;
+	a.rel = 'noopener';
+	document.body.appendChild(a);
+	a.click();
+	a.remove();
+
+	const slot = $('save-slot');
+	slot.hidden = false;
+	slot.innerHTML =
+		`<a href="${url}" download="${escapeHtml(filename)}">${escapeHtml(filename)}</a>` +
+		` <span class="hint">${fmtSize(blob.size)} · 没有自动开始下载？点左边的文件名保存</span>`;
+	slot.scrollIntoView({ block: 'nearest' });
+}
+
 // A real .docx (OOXML), so Word, WPS, LibreOffice, Google Docs and document
 // previews all open it. Built by hand in logic.js — no library, no network.
 function exportWord() {
@@ -344,12 +371,8 @@ function exportWord() {
 	const blob = new Blob([bytes], {
 		type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
 	});
-	const a = document.createElement('a');
-	a.href = URL.createObjectURL(blob);
-	a.download = `单词本-${stamp}.docx`;
-	a.click();
-	setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-	toast(`已导出 ${list.length} 个词到 Word`);
+	offerDownload(blob, `单词本-${stamp}.docx`);
+	toast(`Word 文件已生成（${list.length} 个词）`);
 }
 
 // ---------- PDF: the page is drawn to canvas, so Chinese uses the system font
@@ -492,12 +515,8 @@ async function exportPdf() {
 	try {
 		const pages = await renderPdfPages(list, stamp);
 		const blob = new Blob([buildPdf(pages)], { type: 'application/pdf' });
-		const a = document.createElement('a');
-		a.href = URL.createObjectURL(blob);
-		a.download = `单词本-${stamp}.pdf`;
-		a.click();
-		setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-		toast(`已导出 ${list.length} 个词到 PDF（${pages.length} 页）`);
+		offerDownload(blob, `单词本-${stamp}.pdf`);
+		toast(`PDF 已生成（${pages.length} 页）· 没自动下载就点下方链接`);
 	} catch (e) {
 		alert('生成 PDF 失败：' + e.message);
 	}
