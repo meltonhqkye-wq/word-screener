@@ -131,23 +131,19 @@
 		.actions { gap: 0.5rem; }
 	}
 	/* Only the print sheet exists on paper — everything else on the page is
-	   hidden, so "导出 PDF" (打印 → 另存为 PDF) yields a clean table. */
+	   hidden, so 打印 yields a clean two-column table. */
 	#print-area { display: none; }
 	@media print {
 		@page { size: A4; margin: 18mm 16mm; }
 		html, body { background: #fff; color: #000; }
 		body > *:not(#print-area) { display: none !important; }
 		#print-area { display: block !important; }
-		#print-area h1 { font-size: 17pt; margin: 0 0 4pt; color: #000; }
-		#print-area .meta { color: #555; font-size: 9pt; margin: 0 0 12pt; }
 		#print-area table { border-collapse: collapse; width: 100%; }
-		#print-area th, #print-area td {
-			border: 0.5pt solid #999; padding: 5pt 7pt;
+		#print-area td {
+			border-bottom: 0.5pt solid #ccc; padding: 5pt 7pt;
 			vertical-align: top; text-align: left; font-size: 10.5pt;
 		}
-		#print-area th { background: #efefef; }
-		#print-area td.n { width: 8%; color: #777; }
-		#print-area td.w { width: 28%; font-weight: 600; }
+		#print-area td.w { width: 32%; font-weight: 600; }
 		#print-area tr { page-break-inside: avoid; }
 	}
 </style>
@@ -256,12 +252,7 @@
 <div id="toast" role="status" aria-live="polite"></div>
 
 <section id="print-area" aria-hidden="true">
-	<h1>单词本</h1>
-	<p class="meta" id="print-meta"></p>
-	<table>
-		<thead><tr><th>#</th><th>单词</th><th>释义</th></tr></thead>
-		<tbody id="print-body"></tbody>
-	</table>
+	<table><tbody id="print-body"></tbody></table>
 </section>
 
 <script>

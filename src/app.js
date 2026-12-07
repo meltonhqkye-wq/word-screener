@@ -367,7 +367,7 @@ function exportWord() {
 	const list = exportList();
 	if (!list) return;
 	const stamp = todayStamp();
-	const bytes = buildDocx(list, { title: '单词本', date: stamp });
+	const bytes = buildDocx(list);
 	const blob = new Blob([bytes], {
 		type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
 	});
@@ -420,12 +420,13 @@ function wrapLines(ctx, text, maxW) {
 	return lines.length ? lines : [''];
 }
 
-async function renderPdfPages(list, stamp) {
+// Only the two columns the reader cares about: word, meaning. No title, no date,
+// no numbering, no header row — on every page the list starts straight away.
+async function renderPdfPages(list) {
 	const CW = PDF_W - PDF_MARGIN * 2;
-	const w0 = Math.round(CW * 0.08);
-	const w1 = Math.round(CW * 0.28);
-	const widths = [w0, w1, CW - w0 - w1];
-	const xs = [PDF_MARGIN, PDF_MARGIN + w0, PDF_MARGIN + w0 + w1];
+	const w0 = Math.round(CW * 0.32);
+	const widths = [w0, CW - w0];
+	const xs = [PDF_MARGIN, PDF_MARGIN + w0];
 	const canvases = [];
 	let canvas = null;
 	let ctx = null;
@@ -440,52 +441,27 @@ async function renderPdfPages(list, stamp) {
 		ctx.fillRect(0, 0, PDF_W, PDF_H);
 		ctx.textBaseline = 'top';
 		y = PDF_MARGIN;
-		if (!canvases.length) {
-			ctx.fillStyle = '#111';
-			ctx.font = `600 40px ${PDF_FONT}`;
-			ctx.fillText('单词本', PDF_MARGIN, y);
-			y += 58;
-			ctx.fillStyle = '#666';
-			ctx.font = `20px ${PDF_FONT}`;
-			ctx.fillText(`共 ${list.length} 个词 · 导出于 ${stamp}`, PDF_MARGIN, y);
-			y += 42;
-		}
-		ctx.fillStyle = '#efefef';
-		ctx.fillRect(PDF_MARGIN, y, CW, PDF_LINE + PDF_PAD * 2);
-		ctx.fillStyle = '#111';
-		ctx.font = `600 22px ${PDF_FONT}`;
-		['#', '单词', '释义'].forEach((t, i) => ctx.fillText(t, xs[i] + 8, y + PDF_PAD + 3));
-		y += PDF_LINE + PDF_PAD * 2;
-		ctx.strokeStyle = '#999';
-		ctx.lineWidth = 1;
-		ctx.beginPath();
-		ctx.moveTo(PDF_MARGIN, y);
-		ctx.lineTo(PDF_MARGIN + CW, y);
-		ctx.stroke();
 	};
 
 	newPage();
 	for (let i = 0; i < list.length; i++) {
 		const w = list[i];
 		ctx.font = `600 22px ${PDF_FONT}`;
-		const wordLines = wrapLines(ctx, w.word, widths[1] - 16);
+		const wordLines = wrapLines(ctx, w.word, widths[0] - 16);
 		ctx.font = `22px ${PDF_FONT}`;
-		const defLines = wrapLines(ctx, w.def || '', widths[2] - 16);
+		const defLines = wrapLines(ctx, w.def || '', widths[1] - 16);
 		const rowH = Math.max(wordLines.length, defLines.length, 1) * PDF_LINE + PDF_PAD * 2;
 		if (y + rowH > PDF_H - PDF_MARGIN) {
 			canvases.push(canvas);
 			newPage();
 		}
-		ctx.font = `20px ${PDF_FONT}`;
-		ctx.fillStyle = '#777';
-		ctx.fillText(String(i + 1), xs[0] + 8, y + PDF_PAD + 3);
 		ctx.font = `600 22px ${PDF_FONT}`;
 		ctx.fillStyle = '#111';
-		wordLines.forEach((ln, k) => ctx.fillText(ln, xs[1] + 8, y + PDF_PAD + k * PDF_LINE));
+		wordLines.forEach((ln, k) => ctx.fillText(ln, xs[0] + 8, y + PDF_PAD + k * PDF_LINE));
 		ctx.font = `22px ${PDF_FONT}`;
 		ctx.fillStyle = '#222';
-		defLines.forEach((ln, k) => ctx.fillText(ln, xs[2] + 8, y + PDF_PAD + k * PDF_LINE));
-		ctx.strokeStyle = '#ddd';
+		defLines.forEach((ln, k) => ctx.fillText(ln, xs[1] + 8, y + PDF_PAD + k * PDF_LINE));
+		ctx.strokeStyle = '#e5e5e5';
 		ctx.beginPath();
 		ctx.moveTo(PDF_MARGIN, y + rowH);
 		ctx.lineTo(PDF_MARGIN + CW, y + rowH);
@@ -513,7 +489,7 @@ async function exportPdf() {
 	const stamp = todayStamp();
 	toast('正在生成 PDF…');
 	try {
-		const pages = await renderPdfPages(list, stamp);
+		const pages = await renderPdfPages(list);
 		const blob = new Blob([buildPdf(pages)], { type: 'application/pdf' });
 		offerDownload(blob, `单词本-${stamp}.pdf`);
 		toast(`PDF 已生成（${pages.length} 页）· 没自动下载就点下方链接`);
@@ -526,7 +502,6 @@ async function exportPdf() {
 function printList() {
 	const list = exportList();
 	if (!list) return;
-	$('print-meta').textContent = `共 ${list.length} 个词 · 导出于 ${todayStamp()}`;
 	$('print-body').innerHTML = wordRowsHtml(list);
 	window.print();
 }

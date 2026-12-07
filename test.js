@@ -153,7 +153,8 @@ const rows = wordRowsHtml([
 	{ word: 'a&b', def: '' },
 ]);
 assert.equal((rows.match(/<tr>/g) || []).length, 2);
-assert.ok(rows.indexOf('<td class="n">1</td>') >= 0); // numbered
+assert.equal((rows.match(/<td/g) || []).length, 4); // two cells per row, no number column
+assert.ok(rows.indexOf('class="n"') < 0);
 assert.ok(rows.indexOf('a&amp;b') >= 0); // escaped
 assert.ok(rows.indexOf('<td class="d"></td>') >= 0); // missing meaning -> empty cell
 
@@ -174,9 +175,11 @@ assert.ok(raw.indexOf('[Content_Types].xml') >= 0);
 assert.ok(raw.indexOf('_rels/.rels') >= 0);
 assert.ok(raw.indexOf('word/document.xml') >= 0);
 assert.ok(raw.indexOf('wordprocessingml/2006/main') >= 0); // OOXML namespace
-assert.ok(raw.indexOf('<w:tblHeader/>') >= 0); // header row repeats on each page
-assert.ok(raw.indexOf('w:tblBorders') >= 0);
+assert.ok(raw.indexOf('<w:tblHeader/>') < 0); // no header row
+assert.ok(raw.indexOf('<w:tblBorders') >= 0);
+assert.equal((raw.match(/<w:gridCol /g) || []).length, 2); // two columns
 assert.ok(raw.indexOf('a&lt;b&amp;c') >= 0); // XML-escaped
+assert.ok(raw.indexOf('共 1 个词') < 0); // no title/date line
 assert.ok(Buffer.from(bytes).includes(Buffer.from('v. 颠簸；撞上', 'utf8'))); // stored uncompressed
 const tail = bytes.slice(bytes.length - 22);
 assert.equal(tail[0], 0x50); // end-of-central-directory record

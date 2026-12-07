@@ -294,12 +294,13 @@ function escapeHtml(s) {
 	})[c]);
 }
 
-// One table row per word, for the print view the browser turns into a PDF.
+// One table row per word — word and meaning, nothing else. Used by the print
+// view the browser turns into a PDF.
 function wordRowsHtml(words) {
 	return words
 		.map(
-			(w, i) =>
-				`<tr><td class="n">${i + 1}</td><td class="w">${escapeHtml(w.word)}</td>` +
+			(w) =>
+				`<tr><td class="w">${escapeHtml(w.word)}</td>` +
 				`<td class="d">${escapeHtml(w.def || '')}</td></tr>`
 		)
 		.join('');
@@ -433,25 +434,15 @@ function docxCell(text, o) {
 	);
 }
 
-// Returns the .docx as bytes.
-function buildDocx(words, meta) {
-	const m = meta || {};
-	const title = m.title || '单词本';
-	const stamp = m.date ? ` · 导出于 ${m.date}` : '';
-
-	const head =
-		'<w:tr><w:trPr><w:tblHeader/></w:trPr>' +
-		docxCell('#', { w: 700, fill: 'EFEFEF', bold: true }) +
-		docxCell('单词', { w: 2600, fill: 'EFEFEF', bold: true }) +
-		docxCell('释义', { w: 6700, fill: 'EFEFEF', bold: true }) +
-		'</w:tr>';
+// Returns the .docx as bytes. Two columns only — word, meaning — with no title,
+// no date and no numbering, matching the PDF and print output.
+function buildDocx(words) {
 	const rows = words
 		.map(
-			(w, i) =>
+			(w) =>
 				'<w:tr>' +
-				docxCell(String(i + 1), { w: 700, color: '777777' }) +
-				docxCell(w.word, { w: 2600, bold: true }) +
-				docxCell(w.def || '', { w: 6700 }) +
+				docxCell(w.word, { w: 3200, bold: true }) +
+				docxCell(w.def || '', { w: 6800 }) +
 				'</w:tr>'
 		)
 		.join('');
@@ -459,19 +450,15 @@ function buildDocx(words, meta) {
 	const document =
 		'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
 		'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' +
-		`<w:p><w:pPr><w:spacing w:after="80"/></w:pPr><w:r><w:rPr>${DOCX_FONT}<w:b/>` +
-		`<w:sz w:val="34"/></w:rPr><w:t>${escapeHtml(title)}</w:t></w:r></w:p>` +
-		`<w:p><w:pPr><w:spacing w:after="240"/></w:pPr><w:r><w:rPr>${DOCX_FONT}` +
-		'<w:color w:val="666666"/><w:sz w:val="18"/></w:rPr>' +
-		`<w:t xml:space="preserve">共 ${words.length} 个词${stamp}</w:t></w:r></w:p>` +
 		'<w:tbl><w:tblPr><w:tblW w:w="10000" w:type="dxa"/>' +
 		`<w:tblBorders>${DOCX_BORDERS}</w:tblBorders>` +
 		'<w:tblCellMar><w:top w:w="60" w:type="dxa"/><w:left w:w="100" w:type="dxa"/>' +
 		'<w:bottom w:w="60" w:type="dxa"/><w:right w:w="100" w:type="dxa"/></w:tblCellMar></w:tblPr>' +
-		'<w:tblGrid><w:gridCol w:w="700"/><w:gridCol w:w="2600"/><w:gridCol w:w="6700"/></w:tblGrid>' +
-		head +
+		'<w:tblGrid><w:gridCol w:w="3200"/><w:gridCol w:w="6800"/></w:tblGrid>' +
 		rows +
 		'</w:tbl>' +
+		// Word wants a paragraph after a table that ends the body.
+		'<w:p/>' +
 		'<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>' +
 		'<w:pgMar w:top="1134" w:right="907" w:bottom="1134" w:left="907" ' +
 		'w:header="720" w:footer="720" w:gutter="0"/></w:sectPr>' +
