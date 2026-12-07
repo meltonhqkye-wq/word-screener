@@ -185,13 +185,10 @@ function missingDefHint(word) {
 	return `这份词表里没有「${escapeHtml(word)}」的释义。`;
 }
 
-function escapeHtml(s) {
-	return s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-}
-
+// escapeHtml lives in logic.js (shared with the document export).
 // ---------- collected list ----------
 
-// Unknown words, most frequent first. Words that were screened under an earlier
+// Unknown words, alphabetically. Words that were screened under an earlier
 // pool stay in the list even after the pool is swapped or cleared, so a list of
 // gaps is never silently lost.
 function collected() {
@@ -234,6 +231,50 @@ function renderCollected() {
 function copyCollected() {
 	const text = collected().map((w) => w.word).join('\n');
 	navigator.clipboard.writeText(text).then(() => flash('btn-copy', '已复制'));
+}
+
+// ---------- exporting the collected list ----------
+
+function todayStamp() {
+	const d = new Date();
+	return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+		d.getDate()
+	).padStart(2, '0')}`;
+}
+
+function exportList() {
+	const list = collected();
+	if (!list.length) {
+		alert('生词本还是空的 —— 先标几个「不认识」再导出。');
+		return null;
+	}
+	return list;
+}
+
+// A .doc that Word/WPS open natively; the file is HTML underneath, which is why
+// this needs no library and keeps working offline.
+function exportWord() {
+	const list = exportList();
+	if (!list) return;
+	const stamp = todayStamp();
+	const doc = buildWordDoc(list, { title: '单词本', date: stamp });
+	const blob = new Blob(['\ufeff', doc], { type: 'application/msword' });
+	const a = document.createElement('a');
+	a.href = URL.createObjectURL(blob);
+	a.download = `单词本-${stamp}.doc`;
+	a.click();
+	setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+	toast(`已导出 ${list.length} 个词到 Word`);
+}
+
+// PDF goes through the browser's own print-to-PDF: no library, and Chinese text
+// stays vector-sharp. On a phone the print dialog offers "保存为 PDF".
+function exportPdf() {
+	const list = exportList();
+	if (!list) return;
+	$('print-meta').textContent = `共 ${list.length} 个词 · 导出于 ${todayStamp()}`;
+	$('print-body').innerHTML = wordRowsHtml(list);
+	window.print();
 }
 
 function markAllTransferred() {
@@ -361,6 +402,8 @@ $('btn-reveal').addEventListener('click', reveal);
 $('btn-undo').addEventListener('click', undo);
 $('word').addEventListener('click', reveal);
 $('btn-copy').addEventListener('click', copyCollected);
+$('btn-word').addEventListener('click', exportWord);
+$('btn-pdf').addEventListener('click', exportPdf);
 $('btn-transfer-all').addEventListener('click', markAllTransferred);
 $('btn-export').addEventListener('click', exportState);
 $('btn-reset').addEventListener('click', resetState);

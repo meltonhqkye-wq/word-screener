@@ -196,7 +196,20 @@ function parseWordList(text) {
 		let word = '';
 		let def = '';
 
-		const cells = sep ? splitDelimited(line, sep).map(cleanCell) : null;
+		let cells = sep ? splitDelimited(line, sep).map(cleanCell) : null;
+		// A file is assumed to use one separator, but hand-made lists mix them. If this
+		// line carries no `sep` at all, try the others before falling back to spaces —
+		// otherwise the row would be dropped for having "illegal characters".
+		if (cells && cells.length <= Math.max(1, wordCol)) {
+			for (const alt of [',', ';', '\t']) {
+				if (alt === sep || !line.includes(alt)) continue;
+				const altCells = splitDelimited(line, alt).map(cleanCell);
+				if (altCells.length > 1) {
+					cells = altCells;
+					break;
+				}
+			}
+		}
 		if (cells && cells.length > Math.max(1, wordCol)) {
 			word = cells[wordCol] || '';
 			def = defCol >= 0 ? (cells[defCol] || '').trim() : pickMeaning(cells, wordCol);
@@ -270,11 +283,72 @@ function pickNext(words, decisions, rand = Math.random) {
 	return rest[i < rest.length ? i : rest.length - 1];
 }
 
+// ---------- exported documents ----------
+
+function escapeHtml(s) {
+	return String(s).replace(/[&<>"]/g, (c) => ({
+		'&': '&amp;',
+		'<': '&lt;',
+		'>': '&gt;',
+		'"': '&quot;',
+	})[c]);
+}
+
+// One table row per word. Shared by the .doc export and the print view that the
+// browser turns into a PDF, so both always show the same thing.
+function wordRowsHtml(words) {
+	return words
+		.map(
+			(w, i) =>
+				`<tr><td class="n">${i + 1}</td><td class="w">${escapeHtml(w.word)}</td>` +
+				`<td class="d">${escapeHtml(w.def || '')}</td></tr>`
+		)
+		.join('');
+}
+
+const DOC_CSS = `
+@page { size: A4; margin: 2cm 1.6cm; }
+body { font-family: "Microsoft YaHei", "PingFang SC", sans-serif; font-size: 11pt; color: #222; }
+h1 { font-size: 17pt; margin: 0 0 4pt; }
+p.meta { color: #666; font-size: 9pt; margin: 0 0 12pt; }
+table { border-collapse: collapse; width: 100%; }
+th, td { border: 0.5pt solid #999; padding: 5pt 7pt; vertical-align: top; text-align: left; }
+th { background: #efefef; font-size: 10pt; }
+td.n { width: 8%; color: #777; }
+td.w { width: 28%; font-weight: bold; }
+tr { page-break-inside: avoid; }
+`.trim();
+
+// Word opens an HTML file with a .doc extension natively, so exporting needs no
+// library and the page stays dependency-free. (The PDF route goes through the
+// browser's own print-to-PDF, which also keeps Chinese text intact.)
+function buildWordDoc(words, meta) {
+	const m = meta || {};
+	const title = m.title || '单词本';
+	const stamp = m.date ? ` · 导出于 ${m.date}` : '';
+	return (
+		'<!DOCTYPE html><html xmlns:o="urn:schemas-microsoft-com:office:office" ' +
+		'xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta charset="utf-8">' +
+		`<title>${escapeHtml(title)}</title>` +
+		'<!--[if gte mso 9]><xml><w:WordDocument><w:View>Print</w:View>' +
+		'<w:Zoom>100</w:Zoom></w:WordDocument></xml><![endif]-->' +
+		`<style>${DOC_CSS}</style></head><body>` +
+		`<h1>${escapeHtml(title)}</h1>` +
+		`<p class="meta">共 ${words.length} 个词${stamp}</p>` +
+		'<table><thead><tr><th>#</th><th>单词</th><th>释义</th></tr></thead><tbody>' +
+		wordRowsHtml(words) +
+		'</tbody></table></body></html>'
+	);
+}
+
 if (typeof module !== 'undefined') {
 	module.exports = {
 		decisionOf,
 		makePool,
 		parseWordList,
 		pickNext,
+		escapeHtml,
+		wordRowsHtml,
+		buildWordDoc,
 	};
 }

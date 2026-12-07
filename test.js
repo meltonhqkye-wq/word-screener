@@ -1,6 +1,13 @@
 // Usage: node test.js
 const assert = require('node:assert');
-const { makePool, parseWordList, pickNext } = require('./src/logic.js');
+const {
+	makePool,
+	parseWordList,
+	pickNext,
+	escapeHtml,
+	wordRowsHtml,
+	buildWordDoc,
+} = require('./src/logic.js');
 
 // parseData is the test-side shorthand for "text -> runtime pool".
 const parseData = (text) => makePool(parseWordList(text).entries);
@@ -136,6 +143,28 @@ assert.deepEqual(makePool([{ word: 'abandon' }]), [{ word: 'abandon', def: '' }]
 assert.deepEqual(makePool([{ word: 'apron', zipf: 2.1, hasFreq: true }]), [
 	{ word: 'apron', def: '' },
 ]);
+
+// --- exported documents ---
+assert.equal(escapeHtml('a<b>&"c"'), 'a&lt;b&gt;&amp;&quot;c&quot;');
+
+const rows = wordRowsHtml([
+	{ word: 'bump', def: 'v. 颠簸；撞上' },
+	{ word: 'a&b', def: '' },
+]);
+assert.equal((rows.match(/<tr>/g) || []).length, 2);
+assert.ok(rows.indexOf('<td class="n">1</td>') >= 0); // numbered
+assert.ok(rows.indexOf('a&amp;b') >= 0); // escaped
+assert.ok(rows.indexOf('<td class="d"></td>') >= 0); // missing meaning -> empty cell
+
+const doc = buildWordDoc([{ word: 'bump', def: 'v. 颠簸' }], { title: '单词本', date: '2026-12-07' });
+assert.ok(doc.indexOf('<!DOCTYPE html>') === 0 || doc.startsWith('<!DOCTYPE html>'));
+assert.ok(doc.indexOf('xmlns:w="urn:schemas-microsoft-com:office:word"') > 0); // Word recognises it
+assert.ok(doc.indexOf('charset="utf-8"') > 0); // Chinese survives
+assert.ok(doc.indexOf('共 1 个词 · 导出于 2026-12-07') > 0);
+assert.ok(doc.indexOf('<th>释义</th>') > 0);
+assert.ok(doc.indexOf('v. 颠簸') > 0);
+// the title is escaped too
+assert.ok(buildWordDoc([], { title: 'a<b' }).indexOf('a&lt;b') > 0);
 
 // --- pickNext: uniform over the undecided rest ---
 // Four words, 4000 draws: each should land near 1000.

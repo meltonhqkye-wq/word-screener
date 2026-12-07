@@ -57,6 +57,22 @@ any cell containing Chinese over a Latin one, so a part-of-speech column like
 too: in `abandon 放弃` and `give up 放弃` the shift into Chinese marks where the
 translation starts, while `ice cream` stays a single entry.
 
+### Exporting the collected words
+
+The Collected tab exports the unknown words — word and meaning, one row each,
+numbered — two ways:
+
+| Button | What you get |
+| --- | --- |
+| 导出 Word | a `.doc` file, opened and edited natively by Word / WPS / LibreOffice |
+| 导出 PDF | the browser's print dialog → "Save as PDF" / 「另存为 PDF」 |
+
+Both are dependency-free. The Word export writes an HTML-based `.doc` (with the
+Office XML namespaces and a UTF-8 BOM so Chinese is not mangled); the PDF route
+uses the browser's own typesetting, which keeps Chinese text vector-sharp and
+works on a phone. Words you already marked as "transferred" are not exported —
+the tab is the list of gaps still open.
+
 ### Data storage
 
 Both your ratings and the imported word list are stored in your browser's local

@@ -124,6 +124,26 @@
 		table#stats td { padding-right: 1rem; }
 		.actions { gap: 0.5rem; }
 	}
+	/* Only the print sheet exists on paper — everything else on the page is
+	   hidden, so "导出 PDF" (打印 → 另存为 PDF) yields a clean table. */
+	#print-area { display: none; }
+	@media print {
+		@page { size: A4; margin: 18mm 16mm; }
+		html, body { background: #fff; color: #000; }
+		body > *:not(#print-area) { display: none !important; }
+		#print-area { display: block !important; }
+		#print-area h1 { font-size: 17pt; margin: 0 0 4pt; color: #000; }
+		#print-area .meta { color: #555; font-size: 9pt; margin: 0 0 12pt; }
+		#print-area table { border-collapse: collapse; width: 100%; }
+		#print-area th, #print-area td {
+			border: 0.5pt solid #999; padding: 5pt 7pt;
+			vertical-align: top; text-align: left; font-size: 10.5pt;
+		}
+		#print-area th { background: #efefef; }
+		#print-area td.n { width: 8%; color: #777; }
+		#print-area td.w { width: 28%; font-weight: 600; }
+		#print-area tr { page-break-inside: avoid; }
+	}
 </style>
 </head>
 <body>
@@ -165,6 +185,8 @@
 <main id="view-collected" hidden>
 	<div class="actions">
 		<button id="btn-copy">全部复制</button>
+		<button id="btn-word">导出 Word</button>
+		<button id="btn-pdf">导出 PDF</button>
 		<button id="btn-transfer-all">全部标记为已导出</button>
 	</div>
 	<p><b><span id="collected-count">0</span></b> 个生词，按字母顺序排列 —— 导出到卡片工具后，把它们标记为已导出。</p>
@@ -224,6 +246,15 @@
 
 <input type="file" id="pool-file" accept=".txt,.csv,.tsv,text/plain,text/csv,text/tab-separated-values" hidden>
 <div id="toast" role="status" aria-live="polite"></div>
+
+<section id="print-area" aria-hidden="true">
+	<h1>单词本</h1>
+	<p class="meta" id="print-meta"></p>
+	<table>
+		<thead><tr><th>#</th><th>单词</th><th>释义</th></tr></thead>
+		<tbody id="print-body"></tbody>
+	</table>
+</section>
 
 <script>
 // Pure logic, shared between the built page and test.js.
@@ -424,7 +455,20 @@ function parseWordList(text) {
 		let word = '';
 		let def = '';
 
-		const cells = sep ? splitDelimited(line, sep).map(cleanCell) : null;
+		let cells = sep ? splitDelimited(line, sep).map(cleanCell) : null;
+		// A file is assumed to use one separator, but hand-made lists mix them. If this
+		// line carries no `sep` at all, try the others before falling back to spaces —
+		// otherwise the row would be dropped for having "illegal characters".
+		if (cells && cells.length <= Math.max(1, wordCol)) {
+			for (const alt of [',', ';', '\t']) {
+				if (alt === sep || !line.includes(alt)) continue;
+				const altCells = splitDelimited(line, alt).map(cleanCell);
+				if (altCells.length > 1) {
+					cells = altCells;
+					break;
+				}
+			}
+		}
 		if (cells && cells.length > Math.max(1, wordCol)) {
 			word = cells[wordCol] || '';
 			def = defCol >= 0 ? (cells[defCol] || '').trim() : pickMeaning(cells, wordCol);
@@ -498,12 +542,73 @@ function pickNext(words, decisions, rand = Math.random) {
 	return rest[i < rest.length ? i : rest.length - 1];
 }
 
+// ---------- exported documents ----------
+
+function escapeHtml(s) {
+	return String(s).replace(/[&<>"]/g, (c) => ({
+		'&': '&amp;',
+		'<': '&lt;',
+		'>': '&gt;',
+		'"': '&quot;',
+	})[c]);
+}
+
+// One table row per word. Shared by the .doc export and the print view that the
+// browser turns into a PDF, so both always show the same thing.
+function wordRowsHtml(words) {
+	return words
+		.map(
+			(w, i) =>
+				`<tr><td class="n">${i + 1}</td><td class="w">${escapeHtml(w.word)}</td>` +
+				`<td class="d">${escapeHtml(w.def || '')}</td></tr>`
+		)
+		.join('');
+}
+
+const DOC_CSS = `
+@page { size: A4; margin: 2cm 1.6cm; }
+body { font-family: "Microsoft YaHei", "PingFang SC", sans-serif; font-size: 11pt; color: #222; }
+h1 { font-size: 17pt; margin: 0 0 4pt; }
+p.meta { color: #666; font-size: 9pt; margin: 0 0 12pt; }
+table { border-collapse: collapse; width: 100%; }
+th, td { border: 0.5pt solid #999; padding: 5pt 7pt; vertical-align: top; text-align: left; }
+th { background: #efefef; font-size: 10pt; }
+td.n { width: 8%; color: #777; }
+td.w { width: 28%; font-weight: bold; }
+tr { page-break-inside: avoid; }
+`.trim();
+
+// Word opens an HTML file with a .doc extension natively, so exporting needs no
+// library and the page stays dependency-free. (The PDF route goes through the
+// browser's own print-to-PDF, which also keeps Chinese text intact.)
+function buildWordDoc(words, meta) {
+	const m = meta || {};
+	const title = m.title || '单词本';
+	const stamp = m.date ? ` · 导出于 ${m.date}` : '';
+	return (
+		'<!DOCTYPE html><html xmlns:o="urn:schemas-microsoft-com:office:office" ' +
+		'xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta charset="utf-8">' +
+		`<title>${escapeHtml(title)}</title>` +
+		'<!--[if gte mso 9]><xml><w:WordDocument><w:View>Print</w:View>' +
+		'<w:Zoom>100</w:Zoom></w:WordDocument></xml><![endif]-->' +
+		`<style>${DOC_CSS}</style></head><body>` +
+		`<h1>${escapeHtml(title)}</h1>` +
+		`<p class="meta">共 ${words.length} 个词${stamp}</p>` +
+		'<table><thead><tr><th>#</th><th>单词</th><th>释义</th></tr></thead><tbody>' +
+		wordRowsHtml(words) +
+		'</tbody></table></body></html>'
+	);
+}
+
 if (typeof module !== 'undefined') {
 	module.exports = {
 		decisionOf,
 		makePool,
 		parseWordList,
 		pickNext,
+		escapeHtml,
+		wordRowsHtml,
+		buildWordDoc,
 	};
 }
 
@@ -694,13 +799,10 @@ function missingDefHint(word) {
 	return `这份词表里没有「${escapeHtml(word)}」的释义。`;
 }
 
-function escapeHtml(s) {
-	return s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-}
-
+// escapeHtml lives in logic.js (shared with the document export).
 // ---------- collected list ----------
 
-// Unknown words, most frequent first. Words that were screened under an earlier
+// Unknown words, alphabetically. Words that were screened under an earlier
 // pool stay in the list even after the pool is swapped or cleared, so a list of
 // gaps is never silently lost.
 function collected() {
@@ -743,6 +845,50 @@ function renderCollected() {
 function copyCollected() {
 	const text = collected().map((w) => w.word).join('\n');
 	navigator.clipboard.writeText(text).then(() => flash('btn-copy', '已复制'));
+}
+
+// ---------- exporting the collected list ----------
+
+function todayStamp() {
+	const d = new Date();
+	return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+		d.getDate()
+	).padStart(2, '0')}`;
+}
+
+function exportList() {
+	const list = collected();
+	if (!list.length) {
+		alert('生词本还是空的 —— 先标几个「不认识」再导出。');
+		return null;
+	}
+	return list;
+}
+
+// A .doc that Word/WPS open natively; the file is HTML underneath, which is why
+// this needs no library and keeps working offline.
+function exportWord() {
+	const list = exportList();
+	if (!list) return;
+	const stamp = todayStamp();
+	const doc = buildWordDoc(list, { title: '单词本', date: stamp });
+	const blob = new Blob(['\ufeff', doc], { type: 'application/msword' });
+	const a = document.createElement('a');
+	a.href = URL.createObjectURL(blob);
+	a.download = `单词本-${stamp}.doc`;
+	a.click();
+	setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+	toast(`已导出 ${list.length} 个词到 Word`);
+}
+
+// PDF goes through the browser's own print-to-PDF: no library, and Chinese text
+// stays vector-sharp. On a phone the print dialog offers "保存为 PDF".
+function exportPdf() {
+	const list = exportList();
+	if (!list) return;
+	$('print-meta').textContent = `共 ${list.length} 个词 · 导出于 ${todayStamp()}`;
+	$('print-body').innerHTML = wordRowsHtml(list);
+	window.print();
 }
 
 function markAllTransferred() {
@@ -870,6 +1016,8 @@ $('btn-reveal').addEventListener('click', reveal);
 $('btn-undo').addEventListener('click', undo);
 $('word').addEventListener('click', reveal);
 $('btn-copy').addEventListener('click', copyCollected);
+$('btn-word').addEventListener('click', exportWord);
+$('btn-pdf').addEventListener('click', exportPdf);
 $('btn-transfer-all').addEventListener('click', markAllTransferred);
 $('btn-export').addEventListener('click', exportState);
 $('btn-reset').addEventListener('click', resetState);
