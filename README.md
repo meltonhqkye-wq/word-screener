@@ -82,6 +82,12 @@ storage on your device. You can export and import your progress, which is needed
 when you switch devices and is highly recommended as a backup. The word list
 itself is not part of that backup — keep the original file around.
 
+If the browser refuses to store the list — storage blocked (private mode, a
+sandboxed preview) or genuinely full — the import no longer fails. The list is
+kept in `sessionStorage` and then in memory only, the app says which one is in
+effect, and the Data tab shows 「未永久保存」. Screening works either way; you just
+have to re-import after closing the tab.
+
 ## Technical details
 
 You can stop reading here if you are not interested in the technical details.

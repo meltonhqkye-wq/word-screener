@@ -6,10 +6,14 @@ const POOL_KEY = 'word-screener-pool-v1';
 //             tr: 1 once an unknown word was transferred to the card tool }
 
 // pool: { name: string, at: epoch ms, entries: [{ word, def? }] }
-// The imported word list lives in localStorage so it survives a reload.
+// The imported word list normally lives in localStorage so it survives a reload.
+// If the browser refuses to store it (storage blocked, or genuinely full) it
+// falls back to sessionStorage and then to memory only, so the app keeps working
+// instead of refusing the import — poolWhere says which one is in effect.
 
 const $ = (id) => document.getElementById(id);
 
+let poolWhere = 'local'; // 'local' | 'session' | 'memory'
 let pool = loadPool();
 let words = pool ? makePool(pool.entries) : [];
 let byWord = new Map(words.map((w) => [w.word, w]));
@@ -17,31 +21,51 @@ let state = loadState();
 let current = null;
 const seenMeaning = new Set(); // words whose meaning was revealed this session
 const undoStack = [];
+let stateWarned = false;
 
 function loadState() {
 	try {
 		const s = JSON.parse(localStorage.getItem(STORE_KEY));
 		if (s && s.decisions) return s;
 	} catch (e) {
-		/* corrupt state: start fresh */
+		/* corrupt state, or storage blocked: start fresh */
 	}
 	return { decisions: {} };
 }
 
 function saveState() {
-	localStorage.setItem(STORE_KEY, JSON.stringify(state));
+	try {
+		localStorage.setItem(STORE_KEY, JSON.stringify(state));
+	} catch (e) {
+		// Ratings must never break the screening loop just because storage is unavailable.
+		if (!stateWarned) {
+			stateWarned = true;
+			toast('答题进度存不进浏览器 —— 关掉页面后不会保留');
+		}
+	}
 }
 
 // ---------- word pool ----------
 
+function readPool(store) {
+	const p = JSON.parse(store.getItem(POOL_KEY));
+	if (p && Array.isArray(p.entries)) {
+		return { name: p.name || '', at: p.at || 0, entries: p.entries };
+	}
+	return null;
+}
+
 function loadPool() {
-	try {
-		const p = JSON.parse(localStorage.getItem(POOL_KEY));
-		if (p && Array.isArray(p.entries)) {
-			return { name: p.name || '', at: p.at || 0, entries: p.entries };
+	for (const [where, store] of [['local', 'localStorage'], ['session', 'sessionStorage']]) {
+		try {
+			const p = readPool(window[store]);
+			if (p) {
+				poolWhere = where;
+				return p;
+			}
+		} catch (e) {
+			/* corrupt, absent, or storage blocked: try the next one */
 		}
-	} catch (e) {
-		/* corrupt or absent: no pool */
 	}
 	return null;
 }
@@ -52,15 +76,48 @@ function setPool(p) {
 	byWord = new Map(words.map((w) => [w.word, w]));
 }
 
-// Returns false instead of throwing when the quota is exceeded, so the caller
-// can decide what to give up (definitions first, then the import itself).
-function storePool(p) {
+// Why did the browser refuse the write? "quota" is a real full disk; "blocked"
+// means this page may not use storage at all (private mode, sandboxed preview).
+function storageProblem(e) {
+	const n = e && e.name;
+	if (n === 'QuotaExceededError' || n === 'NS_ERROR_DOM_QUOTA_REACHED') return 'quota';
+	if (n === 'SecurityError') return 'blocked';
+	return 'unknown';
+}
+
+function storageBytes() {
 	try {
-		localStorage.setItem(POOL_KEY, JSON.stringify(p));
-		return true;
+		let used = 0;
+		for (let i = 0; i < localStorage.length; i++) {
+			const k = localStorage.key(i);
+			used += (k.length + (localStorage.getItem(k) || '').length) * 2; // UTF-16
+		}
+		return used;
 	} catch (e) {
-		return false;
+		return -1;
 	}
+}
+
+function fmtSize(bytes) {
+	if (bytes < 1024) return `${bytes} 字节`;
+	if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1).replace(/\.0$/, '')} KB`;
+	return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+// Returns where the pool ended up: 'local', 'session', or null when neither
+// store accepted it. The reason is left in storePool.problem for the caller.
+function storePool(p) {
+	const json = JSON.stringify(p);
+	for (const [where, store] of [['local', 'localStorage'], ['session', 'sessionStorage']]) {
+		try {
+			window[store].setItem(POOL_KEY, json);
+			storePool.problem = null;
+			return where;
+		} catch (e) {
+			storePool.problem = storageProblem(e);
+		}
+	}
+	return null;
 }
 
 function importWordList(file) {
@@ -79,27 +136,42 @@ function importWordList(file) {
 
 		const p = { name: file.name, at: Date.now(), entries };
 		const hadDefs = entries.some((e) => e.def);
-		let saved = storePool(p);
-		if (!saved && hadDefs) {
-			// Definitions are the bulkiest part of the pool. Screening still works
-			// without them, so drop them rather than refusing the whole list.
+		let where = storePool(p);
+		let droppedDefs = false;
+		// Definitions are the bulkiest part of the pool, so a genuine quota problem
+		// is worth retrying without them. Blocked storage gains nothing from it.
+		if (!where && hadDefs && storePool.problem === 'quota') {
 			p.entries = entries.map(({ word }) => ({ word }));
-			saved = storePool(p);
-			if (saved) {
-				alert(
-					`“${file.name}”太大，释义没能存进浏览器（单词已载入）。\n\n` +
-						'想看释义的话，把词表拆小一点再导入。'
-				);
-			}
+			where = storePool(p);
+			droppedDefs = !!where;
 		}
-		if (!saved) {
+
+		if (!where) {
+			// Storage refused everything. Rather than leaving the user with a dead
+			// app, keep the list in memory for this session — with its meanings,
+			// since memory has no quota to save for — and say exactly why.
+			p.entries = entries;
+			poolWhere = 'memory';
+			setPool(p);
+			undoStack.length = 0;
+			current = null;
+			renderAll();
+			nextWord();
+			showView('screen');
+			const need = JSON.stringify(p).length * 2; // UTF-16, as localStorage counts it
+			const used = storageBytes();
 			alert(
-				`“${file.name}”超出了浏览器存储上限（${entries.length.toLocaleString()} 个词）。\n\n` +
-					'请换一份更小的词表，或者拆成几份导入。'
+				storePool.problem === 'quota'
+					? `浏览器存储空间不够：这份词表需要约 ${fmtSize(need)}，` +
+							`本页面已用约 ${used < 0 ? '未知' : fmtSize(used)}。\n\n` +
+							'词表已载入，但只在本次打开期间有效 —— 关掉页面后要重新导入。'
+					: '这个页面被浏览器禁止使用本地存储（常见于隐私模式或预览窗口）。\n\n' +
+							'词表已载入，但只在本次打开期间有效 —— 关掉页面后要重新导入。'
 			);
 			return;
 		}
 
+		poolWhere = where;
 		setPool(p);
 		undoStack.length = 0;
 		current = null;
@@ -107,11 +179,15 @@ function importWordList(file) {
 		nextWord();
 		showView('screen');
 
+		if (droppedDefs) {
+			alert('浏览器存储空间不够，释义没能保存（单词已载入）。\n\n想看释义的话，把词表拆小一点再导入。');
+		}
 		let msg = `已载入 ${entries.length.toLocaleString()} 个词`;
 		if (!p.entries.some((e) => e.def)) msg += ' · 无释义列';
 		if (merged) msg += ` · 合并 ${merged.toLocaleString()} 行重复词`;
 		if (skipped) msg += ` · 跳过 ${skipped.toLocaleString()} 行`;
 		if (carried) msg += ` · 匹配到 ${carried.toLocaleString()} 条已有记录`;
+		if (where === 'session') msg += ' · 仅本次会话保存';
 		toast(msg);
 	});
 }
@@ -119,7 +195,14 @@ function importWordList(file) {
 function clearPool() {
 	if (!words.length) return;
 	if (!confirm('要移除已导入的词表吗？答题进度会保留。')) return;
-	localStorage.removeItem(POOL_KEY);
+	for (const store of ['localStorage', 'sessionStorage']) {
+		try {
+			window[store].removeItem(POOL_KEY);
+		} catch (e) {
+			/* storage unavailable: nothing to remove */
+		}
+	}
+	poolWhere = 'local';
 	setPool(null);
 	current = null;
 	renderAll();
@@ -315,7 +398,8 @@ function renderStats() {
 	$('pool-info').textContent = total
 		? `${total.toLocaleString()} 个词` +
 		  (pool && pool.name ? ` · 来自 ${pool.name}` : '') +
-		  (words.some((w) => w.def) ? '' : ' · 无释义')
+		  (words.some((w) => w.def) ? '' : ' · 无释义') +
+		  (poolWhere === 'local' ? '' : ' · 未永久保存（关掉页面会丢失）')
 		: '还没有导入词表。支持纯文本或 CSV/TSV，每行一个词。';
 
 	const known = ds.filter((d) => d.s === 'known').length;
