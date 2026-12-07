@@ -64,14 +64,16 @@ numbered — two ways:
 
 | Button | What you get |
 | --- | --- |
-| 导出 Word | a `.doc` file, opened and edited natively by Word / WPS / LibreOffice |
+| 导出 Word | a real `.docx` (OOXML), opened and edited natively by Word, WPS, LibreOffice, Google Docs — and by document previewers |
 | 导出 PDF | the browser's print dialog → "Save as PDF" / 「另存为 PDF」 |
 
-Both are dependency-free. The Word export writes an HTML-based `.doc` (with the
-Office XML namespaces and a UTF-8 BOM so Chinese is not mangled); the PDF route
-uses the browser's own typesetting, which keeps Chinese text vector-sharp and
-works on a phone. Words you already marked as "transferred" are not exported —
-the tab is the list of gaps still open.
+Both are dependency-free. The Word export builds a genuine OOXML package in
+`logic.js` — a ZIP of three XML parts written by hand, so the page still needs no
+library and no network. (An earlier version wrote an HTML file named `.doc`: Word
+sniffs that, but previews, Google Docs and Pages show it as garbage.) The PDF
+route uses the browser's own typesetting, which keeps Chinese text vector-sharp
+and works on a phone. Words you already marked as "transferred" are not exported
+— the tab is the list of gaps still open.
 
 ### Data storage
 

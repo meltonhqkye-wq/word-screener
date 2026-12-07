@@ -251,17 +251,19 @@ function exportList() {
 	return list;
 }
 
-// A .doc that Word/WPS open natively; the file is HTML underneath, which is why
-// this needs no library and keeps working offline.
+// A real .docx (OOXML), so Word, WPS, LibreOffice, Google Docs and document
+// previews all open it. Built by hand in logic.js — no library, no network.
 function exportWord() {
 	const list = exportList();
 	if (!list) return;
 	const stamp = todayStamp();
-	const doc = buildWordDoc(list, { title: '单词本', date: stamp });
-	const blob = new Blob(['\ufeff', doc], { type: 'application/msword' });
+	const bytes = buildDocx(list, { title: '单词本', date: stamp });
+	const blob = new Blob([bytes], {
+		type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+	});
 	const a = document.createElement('a');
 	a.href = URL.createObjectURL(blob);
-	a.download = `单词本-${stamp}.doc`;
+	a.download = `单词本-${stamp}.docx`;
 	a.click();
 	setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 	toast(`已导出 ${list.length} 个词到 Word`);

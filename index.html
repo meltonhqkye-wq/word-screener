@@ -553,8 +553,7 @@ function escapeHtml(s) {
 	})[c]);
 }
 
-// One table row per word. Shared by the .doc export and the print view that the
-// browser turns into a PDF, so both always show the same thing.
+// One table row per word, for the print view the browser turns into a PDF.
 function wordRowsHtml(words) {
 	return words
 		.map(
@@ -565,39 +564,198 @@ function wordRowsHtml(words) {
 		.join('');
 }
 
-const DOC_CSS = `
-@page { size: A4; margin: 2cm 1.6cm; }
-body { font-family: "Microsoft YaHei", "PingFang SC", sans-serif; font-size: 11pt; color: #222; }
-h1 { font-size: 17pt; margin: 0 0 4pt; }
-p.meta { color: #666; font-size: 9pt; margin: 0 0 12pt; }
-table { border-collapse: collapse; width: 100%; }
-th, td { border: 0.5pt solid #999; padding: 5pt 7pt; vertical-align: top; text-align: left; }
-th { background: #efefef; font-size: 10pt; }
-td.n { width: 8%; color: #777; }
-td.w { width: 28%; font-weight: bold; }
-tr { page-break-inside: avoid; }
-`.trim();
+// ---------- .docx (OOXML) ----------
+//
+// An earlier version exported an HTML file named .doc. Word opens that, but
+// every other viewer — document previews, Google Docs, Pages, most phone apps —
+// expects a real Word binary or OOXML and shows HTML as garbage. So the export
+// writes a genuine .docx: a ZIP of three XML parts, stored uncompressed, built
+// by hand so the page still needs no library and no network.
 
-// Word opens an HTML file with a .doc extension natively, so exporting needs no
-// library and the page stays dependency-free. (The PDF route goes through the
-// browser's own print-to-PDF, which also keeps Chinese text intact.)
-function buildWordDoc(words, meta) {
+const CRC_TABLE = (() => {
+	const t = new Uint32Array(256);
+	for (let i = 0; i < 256; i++) {
+		let c = i;
+		for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+		t[i] = c >>> 0;
+	}
+	return t;
+})();
+
+function crc32(bytes) {
+	let c = 0xffffffff;
+	for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+	return (c ^ 0xffffffff) >>> 0;
+}
+
+// Minimal ZIP writer, "stored" entries only. Word and every zip tool accept it.
+function zipStore(files) {
+	const enc = new TextEncoder();
+	const now = new Date();
+	const dosTime = ((now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1)) & 0xffff;
+	const dosDate = (((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate()) & 0xffff;
+
+	const local = [];
+	const central = [];
+	let offset = 0;
+
+	for (const f of files) {
+		const name = enc.encode(f.name);
+		const crc = crc32(f.data);
+		const size = f.data.length;
+
+		const head = new Uint8Array(30 + name.length);
+		const hv = new DataView(head.buffer);
+		hv.setUint32(0, 0x04034b50, true);
+		hv.setUint16(4, 20, true); // version needed
+		hv.setUint16(6, 0, true); // flags
+		hv.setUint16(8, 0, true); // method 0 = stored
+		hv.setUint16(10, dosTime, true);
+		hv.setUint16(12, dosDate, true);
+		hv.setUint32(14, crc, true);
+		hv.setUint32(18, size, true);
+		hv.setUint32(22, size, true);
+		hv.setUint16(26, name.length, true);
+		hv.setUint16(28, 0, true); // extra field length
+		head.set(name, 30);
+		local.push(head, f.data);
+
+		const cen = new Uint8Array(46 + name.length);
+		const cv = new DataView(cen.buffer);
+		cv.setUint32(0, 0x02014b50, true);
+		cv.setUint16(4, 20, true); // version made by
+		cv.setUint16(6, 20, true); // version needed
+		cv.setUint16(8, 0, true);
+		cv.setUint16(10, 0, true); // stored
+		cv.setUint16(12, dosTime, true);
+		cv.setUint16(14, dosDate, true);
+		cv.setUint32(16, crc, true);
+		cv.setUint32(20, size, true);
+		cv.setUint32(24, size, true);
+		cv.setUint16(28, name.length, true);
+		cv.setUint16(30, 0, true); // extra
+		cv.setUint16(32, 0, true); // comment
+		cv.setUint16(34, 0, true); // disk number
+		cv.setUint16(36, 0, true); // internal attributes
+		cv.setUint32(38, 0, true); // external attributes
+		cv.setUint32(42, offset, true);
+		cen.set(name, 46);
+		central.push(cen);
+
+		offset += head.length + size;
+	}
+
+	const centralSize = central.reduce((n, c) => n + c.length, 0);
+	const end = new Uint8Array(22);
+	const ev = new DataView(end.buffer);
+	ev.setUint32(0, 0x06054b50, true);
+	ev.setUint16(4, 0, true);
+	ev.setUint16(6, 0, true);
+	ev.setUint16(8, files.length, true);
+	ev.setUint16(10, files.length, true);
+	ev.setUint32(12, centralSize, true);
+	ev.setUint32(16, offset, true);
+	ev.setUint16(20, 0, true);
+
+	const out = new Uint8Array(offset + centralSize + end.length);
+	let p = 0;
+	for (const c of local) {
+		out.set(c, p);
+		p += c.length;
+	}
+	for (const c of central) {
+		out.set(c, p);
+		p += c.length;
+	}
+	out.set(end, p);
+	return out;
+}
+
+const DOCX_FONT = '<w:rFonts w:ascii="Calibri" w:eastAsia="Microsoft YaHei" w:hAnsi="Calibri"/>';
+const DOCX_BORDERS = ['top', 'left', 'bottom', 'right', 'insideH', 'insideV']
+	.map((s) => `<w:${s} w:val="single" w:sz="4" w:space="0" w:color="999999"/>`)
+	.join('');
+
+function docxCell(text, o) {
+	const opt = o || {};
+	const tcPr =
+		(opt.w ? `<w:tcW w:w="${opt.w}" w:type="dxa"/>` : '') +
+		(opt.fill ? `<w:shd w:val="clear" w:color="auto" w:fill="${opt.fill}"/>` : '');
+	const rPr =
+		DOCX_FONT +
+		(opt.bold ? '<w:b/>' : '') +
+		(opt.color ? `<w:color w:val="${opt.color}"/>` : '') +
+		`<w:sz w:val="${opt.sz || 21}"/>`;
+	return (
+		`<w:tc><w:tcPr>${tcPr}</w:tcPr><w:p><w:pPr><w:spacing w:before="20" w:after="20"/></w:pPr>` +
+		`<w:r><w:rPr>${rPr}</w:rPr><w:t xml:space="preserve">${escapeHtml(text)}</w:t></w:r></w:p></w:tc>`
+	);
+}
+
+// Returns the .docx as bytes.
+function buildDocx(words, meta) {
 	const m = meta || {};
 	const title = m.title || '单词本';
 	const stamp = m.date ? ` · 导出于 ${m.date}` : '';
-	return (
-		'<!DOCTYPE html><html xmlns:o="urn:schemas-microsoft-com:office:office" ' +
-		'xmlns:w="urn:schemas-microsoft-com:office:word"><head><meta charset="utf-8">' +
-		`<title>${escapeHtml(title)}</title>` +
-		'<!--[if gte mso 9]><xml><w:WordDocument><w:View>Print</w:View>' +
-		'<w:Zoom>100</w:Zoom></w:WordDocument></xml><![endif]-->' +
-		`<style>${DOC_CSS}</style></head><body>` +
-		`<h1>${escapeHtml(title)}</h1>` +
-		`<p class="meta">共 ${words.length} 个词${stamp}</p>` +
-		'<table><thead><tr><th>#</th><th>单词</th><th>释义</th></tr></thead><tbody>' +
-		wordRowsHtml(words) +
-		'</tbody></table></body></html>'
-	);
+
+	const head =
+		'<w:tr><w:trPr><w:tblHeader/></w:trPr>' +
+		docxCell('#', { w: 700, fill: 'EFEFEF', bold: true }) +
+		docxCell('单词', { w: 2600, fill: 'EFEFEF', bold: true }) +
+		docxCell('释义', { w: 6700, fill: 'EFEFEF', bold: true }) +
+		'</w:tr>';
+	const rows = words
+		.map(
+			(w, i) =>
+				'<w:tr>' +
+				docxCell(String(i + 1), { w: 700, color: '777777' }) +
+				docxCell(w.word, { w: 2600, bold: true }) +
+				docxCell(w.def || '', { w: 6700 }) +
+				'</w:tr>'
+		)
+		.join('');
+
+	const document =
+		'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+		'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' +
+		`<w:p><w:pPr><w:spacing w:after="80"/></w:pPr><w:r><w:rPr>${DOCX_FONT}<w:b/>` +
+		`<w:sz w:val="34"/></w:rPr><w:t>${escapeHtml(title)}</w:t></w:r></w:p>` +
+		`<w:p><w:pPr><w:spacing w:after="240"/></w:pPr><w:r><w:rPr>${DOCX_FONT}` +
+		'<w:color w:val="666666"/><w:sz w:val="18"/></w:rPr>' +
+		`<w:t xml:space="preserve">共 ${words.length} 个词${stamp}</w:t></w:r></w:p>` +
+		'<w:tbl><w:tblPr><w:tblW w:w="10000" w:type="dxa"/>' +
+		`<w:tblBorders>${DOCX_BORDERS}</w:tblBorders>` +
+		'<w:tblCellMar><w:top w:w="60" w:type="dxa"/><w:left w:w="100" w:type="dxa"/>' +
+		'<w:bottom w:w="60" w:type="dxa"/><w:right w:w="100" w:type="dxa"/></w:tblCellMar></w:tblPr>' +
+		'<w:tblGrid><w:gridCol w:w="700"/><w:gridCol w:w="2600"/><w:gridCol w:w="6700"/></w:tblGrid>' +
+		head +
+		rows +
+		'</w:tbl>' +
+		'<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>' +
+		'<w:pgMar w:top="1134" w:right="907" w:bottom="1134" w:left="907" ' +
+		'w:header="720" w:footer="720" w:gutter="0"/></w:sectPr>' +
+		'</w:body></w:document>';
+
+	const contentTypes =
+		'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+		'<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">' +
+		'<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+		'<Default Extension="xml" ContentType="application/xml"/>' +
+		'<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>' +
+		'</Types>';
+
+	const rels =
+		'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
+		'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' +
+		'<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>' +
+		'</Relationships>';
+
+	const enc = new TextEncoder();
+	return zipStore([
+		{ name: '[Content_Types].xml', data: enc.encode(contentTypes) },
+		{ name: '_rels/.rels', data: enc.encode(rels) },
+		{ name: 'word/document.xml', data: enc.encode(document) },
+	]);
 }
 
 if (typeof module !== 'undefined') {
@@ -608,7 +766,7 @@ if (typeof module !== 'undefined') {
 		pickNext,
 		escapeHtml,
 		wordRowsHtml,
-		buildWordDoc,
+		buildDocx,
 	};
 }
 
@@ -865,17 +1023,19 @@ function exportList() {
 	return list;
 }
 
-// A .doc that Word/WPS open natively; the file is HTML underneath, which is why
-// this needs no library and keeps working offline.
+// A real .docx (OOXML), so Word, WPS, LibreOffice, Google Docs and document
+// previews all open it. Built by hand in logic.js — no library, no network.
 function exportWord() {
 	const list = exportList();
 	if (!list) return;
 	const stamp = todayStamp();
-	const doc = buildWordDoc(list, { title: '单词本', date: stamp });
-	const blob = new Blob(['\ufeff', doc], { type: 'application/msword' });
+	const bytes = buildDocx(list, { title: '单词本', date: stamp });
+	const blob = new Blob([bytes], {
+		type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+	});
 	const a = document.createElement('a');
 	a.href = URL.createObjectURL(blob);
-	a.download = `单词本-${stamp}.doc`;
+	a.download = `单词本-${stamp}.docx`;
 	a.click();
 	setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 	toast(`已导出 ${list.length} 个词到 Word`);

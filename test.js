@@ -6,7 +6,7 @@ const {
 	pickNext,
 	escapeHtml,
 	wordRowsHtml,
-	buildWordDoc,
+	buildDocx,
 } = require('./src/logic.js');
 
 // parseData is the test-side shorthand for "text -> runtime pool".
@@ -156,15 +156,31 @@ assert.ok(rows.indexOf('<td class="n">1</td>') >= 0); // numbered
 assert.ok(rows.indexOf('a&amp;b') >= 0); // escaped
 assert.ok(rows.indexOf('<td class="d"></td>') >= 0); // missing meaning -> empty cell
 
-const doc = buildWordDoc([{ word: 'bump', def: 'v. 颠簸' }], { title: '单词本', date: '2026-12-07' });
-assert.ok(doc.indexOf('<!DOCTYPE html>') === 0 || doc.startsWith('<!DOCTYPE html>'));
-assert.ok(doc.indexOf('xmlns:w="urn:schemas-microsoft-com:office:word"') > 0); // Word recognises it
-assert.ok(doc.indexOf('charset="utf-8"') > 0); // Chinese survives
-assert.ok(doc.indexOf('共 1 个词 · 导出于 2026-12-07') > 0);
-assert.ok(doc.indexOf('<th>释义</th>') > 0);
-assert.ok(doc.indexOf('v. 颠簸') > 0);
-// the title is escaped too
-assert.ok(buildWordDoc([], { title: 'a<b' }).indexOf('a&lt;b') > 0);
+// A real .docx is a ZIP of OOXML parts — an HTML file named .doc shows up as
+// garbage in every viewer that does not sniff the content.
+const bytes = buildDocx(
+	[
+		{ word: 'bump', def: 'v. 颠簸；撞上' },
+		{ word: 'a<b&c', def: '' },
+	],
+	{ title: '单词本', date: '2026-12-07' }
+);
+assert.ok(bytes instanceof Uint8Array);
+assert.equal(bytes[0], 0x50); // "PK"
+assert.equal(bytes[1], 0x4b);
+const raw = Buffer.from(bytes).toString('latin1');
+assert.ok(raw.indexOf('[Content_Types].xml') >= 0);
+assert.ok(raw.indexOf('_rels/.rels') >= 0);
+assert.ok(raw.indexOf('word/document.xml') >= 0);
+assert.ok(raw.indexOf('wordprocessingml/2006/main') >= 0); // OOXML namespace
+assert.ok(raw.indexOf('<w:tblHeader/>') >= 0); // header row repeats on each page
+assert.ok(raw.indexOf('w:tblBorders') >= 0);
+assert.ok(raw.indexOf('a&lt;b&amp;c') >= 0); // XML-escaped
+assert.ok(Buffer.from(bytes).includes(Buffer.from('v. 颠簸；撞上', 'utf8'))); // stored uncompressed
+const tail = bytes.slice(bytes.length - 22);
+assert.equal(tail[0], 0x50); // end-of-central-directory record
+assert.equal(tail[3], 0x06);
+assert.equal(new DataView(tail.buffer).getUint16(8, true), 3); // three parts
 
 // --- pickNext: uniform over the undecided rest ---
 // Four words, 4000 draws: each should land near 1000.
