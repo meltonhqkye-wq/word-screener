@@ -603,6 +603,33 @@ function buildPdf(pages, pageSize) {
 	return out;
 }
 
+// ---------- rounds ----------
+//
+// After a screening pass the unknown words can be re-screened in rounds: each
+// round works on the words that are still unknown, words rated known leave the
+// list, and the loop ends when nothing is unknown any more. A round is
+// { n, words: [...], done: { word: 1 } } — `done` holds the words already rated
+// in this round, so the draw skips them even though their decision exists.
+
+// How many words of the round are still unrated in it.
+function roundLeft(round) {
+	if (!round) return 0;
+	return round.words.filter((w) => !decisionOf(round.done, w)).length;
+}
+
+// Outcome of a finished round: how many of its words ended up known versus still
+// unknown. `decisions` holds the ratings made during the round.
+function roundSummary(roundWords, decisions) {
+	let known = 0;
+	let still = 0;
+	for (const w of roundWords) {
+		const d = decisionOf(decisions, w);
+		if (d && d.s === 'unknown') still++;
+		else known++;
+	}
+	return { known, still };
+}
+
 if (typeof module !== 'undefined') {
 	module.exports = {
 		decisionOf,
@@ -613,5 +640,7 @@ if (typeof module !== 'undefined') {
 		wordRowsHtml,
 		buildDocx,
 		buildPdf,
+		roundLeft,
+		roundSummary,
 	};
 }

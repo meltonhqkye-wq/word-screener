@@ -219,33 +219,107 @@ function toast(msg) {
 
 // ---------- screening ----------
 
+// In a round the draw is limited to that round's words, and "already rated in
+// this round" replaces "already rated at all" as the filter.
+function drawSet() {
+	return state.round
+		? state.round.words.map((w) => byWord.get(w)).filter(Boolean)
+		: words;
+}
+
 function nextWord() {
-	current = pickNext(words, state.decisions);
+	current = pickNext(drawSet(), state.round ? state.round.done : state.decisions);
 	renderCard();
 }
 
 function decide(status) {
 	if (!current) return;
+	const word = current.word;
+	const prev = state.decisions[word];
+
+	if (status === 'ignored' && state.round) {
+		// Mid-round skip: the word keeps its rating (it stays a gap for the next
+		// round) and just sits this one out.
+		state.round.done[word] = 1;
+		undoStack.push({ word, prev: prev ? { ...prev } : null });
+		saveState();
+		nextWord();
+		renderStats();
+		return;
+	}
+
 	const d = { s: status, t: Date.now() };
-	if (seenMeaning.has(current.word)) d.r = 1;
-	state.decisions[current.word] = d;
-	undoStack.push(current.word);
+	if (seenMeaning.has(word)) d.r = 1;
+	if (state.round) d.rn = state.round.n;
+	state.decisions[word] = d;
+	if (state.round) state.round.done[word] = 1;
+	undoStack.push({ word, prev: prev ? { ...prev } : null });
 	if (undoStack.length > 200) undoStack.shift();
 	saveState();
 	nextWord();
-	renderStats();
+	renderAll();
 }
 
 function undo() {
-	const w = undoStack.pop();
-	if (!w) return;
-	delete state.decisions[w];
+	const item = undoStack.pop();
+	if (!item) return;
+	const w = item.word;
+	if (item.prev) state.decisions[w] = { ...item.prev };
+	else delete state.decisions[w];
+	if (state.round) delete state.round.done[w];
 	saveState();
 	current = byWord.get(w) || null;
-	if (!current) return renderCard();
-	renderCard();
-	renderStats();
-	if (seenMeaning.has(w)) reveal(); // the meaning was already shown — keep it honest
+	renderAll();
+	if (current && seenMeaning.has(w)) reveal(); // the meaning was already shown — keep it honest
+}
+
+// ---------- rounds ----------
+//
+// 第二轮、第三轮……：每轮只筛上一轮仍不认识的词，认识一个少一个，
+// 直到生词本清空。
+
+function nextRoundNumber() {
+	const fromLog = state.roundLog && state.roundLog.length
+		? state.roundLog[state.roundLog.length - 1].n
+		: 1;
+	return Math.max(state.round ? state.round.n : 1, fromLog) + 1;
+}
+
+function startRound() {
+	const list = collected().map((w) => w.word);
+	if (!list.length) {
+		alert('生词本里没有要复查的词 —— 先标几个「不认识」。');
+		return;
+	}
+	if (state.round) logRound(state.round); // the round being replaced still counts
+	state.round = { n: nextRoundNumber(), words: list, done: {} };
+	saveState();
+	showView('screen');
+	nextWord();
+	toast(`第 ${state.round.n} 轮开始 · ${list.length} 个词`);
+}
+
+function endRound() {
+	const r = state.round;
+	if (!r) return;
+	logRound(r);
+	state.round = null;
+	saveState();
+	renderAll();
+	nextWord();
+	toast(`第 ${r.n} 轮已结束`);
+}
+
+function logRound(r) {
+	if (!state.roundLog) state.roundLog = [];
+	state.roundLog.push({
+		n: r.n,
+		at: Date.now(),
+		screened: Object.keys(r.done).length,
+		total: r.words.length,
+		left: roundSummary(r.words, state.decisions).still,
+	});
+	if (state.roundLog.length > 100) state.roundLog.shift();
 }
 
 // The meaning is whatever the imported list says — no request leaves the page,
@@ -309,6 +383,23 @@ function renderCollected() {
 	$('transferred-list').innerHTML = tr
 		.map((w) => `<li><span class="w">${escapeHtml(w)}</span> <button class="small" data-untransfer="${escapeHtml(w)}">撤销</button></li>`)
 		.join('');
+
+	// 轮次入口：一轮进行中时不能重复开，只提示去「筛查」页继续
+	const btn = $('btn-round');
+	const hint = $('round-hint');
+	if (state.round) {
+		btn.hidden = true;
+		hint.hidden = false;
+		hint.textContent =
+			`第 ${state.round.n} 轮筛查进行中（还剩 ${roundLeft(state.round)} 个词）—— ` +
+			'到「筛查」页继续，或在那里结束本轮。';
+	} else {
+		hint.hidden = true;
+		btn.hidden = !list.length;
+		if (list.length) {
+			btn.textContent = `开始第 ${nextRoundNumber()} 轮筛查（${list.length} 个词）`;
+		}
+	}
 }
 
 function copyCollected() {
@@ -589,8 +680,30 @@ function renderStats() {
 		['跳过', ignored.toLocaleString()],
 		['先看释义后作答', peeked.toLocaleString()],
 	];
+	if (state.round) {
+		rows.push([
+			'当前轮次',
+			`第 ${state.round.n} 轮（已重筛 ${Object.keys(state.round.done).length} / ${state.round.words.length}）`,
+		]);
+	}
 
 	$('stats').innerHTML = rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('');
+	renderRounds();
+}
+
+function renderRounds() {
+	const log = (state.roundLog || []).slice().reverse();
+	$('rounds').innerHTML = log.length
+		? '<tr><th>轮次</th><th>本轮词数</th><th>已重筛</th><th>仍不认识</th><th>时间</th></tr>' +
+		  log
+				.map(
+					(e) =>
+						`<tr><td>第 ${e.n} 轮</td><td>${e.total.toLocaleString()}</td>` +
+						`<td>${e.screened.toLocaleString()}</td><td>${e.left.toLocaleString()}</td>` +
+						`<td>${new Date(e.at).toLocaleString('zh-CN', { hour12: false })}</td></tr>`
+				)
+				.join('')
+		: '<tr><td>还没有完成过一轮复查。</td></tr>';
 }
 
 function exportState() {
@@ -630,14 +743,50 @@ function resetState() {
 function renderCard() {
 	const empty = words.length === 0;
 	const done = !empty && !current;
+	const round = state.round;
+
+	$('round-banner').hidden = !round;
+	if (round) {
+		$('round-banner').textContent =
+			`第 ${round.n} 轮 · 还剩 ${roundLeft(round)} / ${round.words.length} 个词`;
+	}
+
 	$('empty').hidden = !empty;
 	$('word').hidden = empty;
-	if (!empty) $('word').textContent = done ? '🎉 全部筛查完了！' : current.word;
+	$('done-extra').hidden = !done;
+	$('done-extra').innerHTML = '';
+
+	if (!empty) {
+		if (!done) {
+			$('word').textContent = current.word;
+		} else if (round) {
+			const s = roundSummary(round.words, state.decisions);
+			$('word').textContent = `第 ${round.n} 轮完成`;
+			$('done-extra').innerHTML =
+				`<p class="done-sub">本轮 ${round.words.length} 个词：${s.known} 个已认识，` +
+				`${s.still} 个仍不认识。</p>` +
+				(s.still
+					? `<div class="done-actions">` +
+					  `<button data-action="start-round">继续第 ${round.n + 1} 轮（${s.still} 个词）</button>` +
+					  `<button data-action="end-round">到此为止</button></div>`
+					: `<p class="done-sub">🎉 没有不认识的词了！</p>` +
+					  `<div class="done-actions"><button data-action="end-round">结束筛查</button></div>`);
+		} else {
+			const gap = collected().length;
+			$('word').textContent = '🎉 全部筛查完了！';
+			$('done-extra').innerHTML = gap
+				? `<p class="done-sub">生词本里有 ${gap} 个不认识的词 —— 可以只针对它们再筛一轮。</p>` +
+				  `<div class="done-actions">` +
+				  `<button data-action="start-round">开始第 ${nextRoundNumber()} 轮筛查（${gap} 个词）</button></div>`
+				: `<p class="done-sub">没有不认识的词了。</p>`;
+		}
+	}
 	$('definition').hidden = true;
 	$('definition').innerHTML = '';
-	$('controls').hidden = empty;
-	$('secondary').hidden = empty;
+	$('controls').hidden = empty || done;
+	$('secondary').hidden = empty || done;
 	for (const b of ['btn-known', 'btn-unknown', 'btn-reveal', 'btn-ignore']) $(b).disabled = empty || done;
+	$('btn-end-round').hidden = !round;
 }
 
 function renderAll() {
@@ -668,6 +817,14 @@ $('btn-word').addEventListener('click', exportWord);
 $('btn-pdf').addEventListener('click', exportPdf);
 $('btn-print').addEventListener('click', printList);
 $('btn-transfer-all').addEventListener('click', markAllTransferred);
+$('btn-round').addEventListener('click', startRound);
+$('btn-end-round').addEventListener('click', endRound);
+$('done-extra').addEventListener('click', (e) => {
+	const b = e.target.closest('button[data-action]');
+	if (!b) return;
+	if (b.dataset.action === 'start-round') startRound();
+	else if (b.dataset.action === 'end-round') endRound();
+});
 $('btn-export').addEventListener('click', exportState);
 $('btn-reset').addEventListener('click', resetState);
 $('btn-import-pool').addEventListener('click', () => $('pool-file').click());

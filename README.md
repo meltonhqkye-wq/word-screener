@@ -20,6 +20,20 @@ transferring these words into a flashcard app (e.g., Anki). The website allows
 you to mark words in the unknown list as "transferred", which will remove them
 from the list of unknown words.
 
+### Rounds: screening your gaps again
+
+Words you rate "Don't know" collect in the 生词本, and from there they can be
+screened again: **开始第 2 轮筛查** draws only the words you missed. Every round
+works on what is still unknown — words you now rate "Know" leave the list, so
+round after round the list shrinks until there is nothing left you don't know.
+
+- Within a round, 「跳过」 keeps the word for the next round instead of resolving it.
+- Progress mid-round survives a reload; a round can also be ended early with 「结束本轮」.
+- Each finished round is logged on the Data tab (轮次记录): words screened, and how
+  many are still unknown.
+- Rounds live in the same local storage as everything else and are part of the
+  exported backup.
+
 ### Importing a word list
 
 Open the page, then either click **Import word list** or drop a file anywhere on

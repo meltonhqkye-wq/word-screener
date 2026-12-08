@@ -91,9 +91,18 @@
 	ul.words .peeked { color: var(--accent); }
 	details { margin-bottom: 2rem; }
 	summary { cursor: pointer; color: var(--muted); margin-bottom: 0.5rem; }
-	table#stats { border-collapse: collapse; margin: 1.25rem 0; }
-	table#stats td { padding: 0.35rem 1.5rem 0.35rem 0; color: var(--muted); }
-	table#stats td:last-child { color: var(--text); }
+	table#stats, table#rounds { border-collapse: collapse; margin: 1.25rem 0; }
+	table#stats td, table#rounds th, table#rounds td { padding: 0.35rem 1.5rem 0.35rem 0; color: var(--muted); }
+	table#stats td:last-child, table#rounds td:last-child { color: var(--text); }
+	table#rounds th { text-align: left; font-weight: 600; white-space: nowrap; }
+	#round-banner {
+		text-align: center; margin: 0 auto 0.9rem; padding: 0.3rem 0.9rem;
+		width: fit-content; border-radius: 999px;
+		background: var(--bg); border: 1px solid var(--accent);
+		color: var(--accent); font-weight: 500; font-size: 0.85rem;
+	}
+	.done-sub { color: var(--muted); margin: 0.75rem 0 1rem; }
+	.done-actions { display: flex; gap: 0.5rem; justify-content: center; flex-wrap: wrap; }
 	h2 { font-size: 1rem; margin: 1.5rem 0 0; }
 	.danger { border-color: var(--red) !important; color: var(--red) !important; }
 	label.filebtn { display: inline-block; }
@@ -165,6 +174,7 @@
 </header>
 
 <main id="view-screen">
+	<div id="round-banner" hidden></div>
 	<div id="card">
 		<div id="empty" hidden>
 			<p class="empty-title">还没有词表</p>
@@ -176,6 +186,7 @@
 		</div>
 		<div id="word"></div>
 		<div id="definition" hidden></div>
+		<div id="done-extra" hidden></div>
 	</div>
 	<div id="controls">
 		<button id="btn-unknown">✗ 不认识<kbd>N</kbd></button>
@@ -185,18 +196,21 @@
 	<div id="secondary">
 		<button id="btn-undo">撤销<kbd>Z</kbd></button>
 		<button id="btn-ignore">跳过<kbd>X</kbd></button>
+		<button id="btn-end-round" class="danger" hidden>结束本轮</button>
 	</div>
 	<div id="progress"></div>
 </main>
 
 <main id="view-collected" hidden>
 	<div class="actions">
+		<button id="btn-round">开始第二轮筛查</button>
 		<button id="btn-copy">全部复制</button>
 		<button id="btn-word">导出 Word</button>
 		<button id="btn-pdf">导出 PDF</button>
 		<button id="btn-print">打印</button>
 		<button id="btn-transfer-all">全部标记为已导出</button>
 	</div>
+	<p class="pool-meta" id="round-hint" hidden></p>
 	<p><b><span id="collected-count">0</span></b> 个生词，按字母顺序排列 —— 导出到卡片工具后，把它们标记为已导出。</p>
 	<p class="save-slot" id="save-slot" hidden></p>
 	<ul class="words" id="collected-list"></ul>
@@ -208,6 +222,13 @@
 
 <main id="view-data" hidden>
 	<table id="stats"></table>
+
+	<h2>轮次记录</h2>
+	<table id="rounds"></table>
+	<p class="pool-meta">
+		每一轮只筛上一轮仍不认识的词：这轮标了「认识」的词退出，剩下的进入下一轮，
+		直到没有不认识的词为止。
+	</p>
 
 	<h2>词库</h2>
 	<p class="pool-meta" id="pool-info"></p>
