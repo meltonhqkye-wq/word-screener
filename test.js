@@ -8,6 +8,11 @@ const {
 	wordRowsHtml,
 	buildDocx,
 	buildPdf,
+	roundLeft,
+	roundSummary,
+	undecidedCount,
+	firstRoundComplete,
+	canStartNextRound,
 } = require('./src/logic.js');
 
 // parseData is the test-side shorthand for "text -> runtime pool".
@@ -231,6 +236,39 @@ for (let id = 1; id <= 7; id++) {
 	assert.equal(pdfText.slice(off, off + `${id} 0 obj`.length), `${id} 0 obj`, `xref offset for object ${id}`);
 }
 assert.ok(seen >= 5, `checked ${seen} objects`);
+
+// --- rounds: strictly sequential ---
+const rpool = [{ word: 'a' }, { word: 'b' }, { word: 'c' }];
+const K = (s) => ({ s: 'known', t: 1 });
+const U = (s) => ({ s: 'unknown', t: 1 });
+
+assert.equal(roundLeft(null), 0);
+assert.equal(
+	roundLeft({ n: 2, words: ['a', 'b'], done: { a: 1 } }),
+	1 // b not rated in this round yet
+);
+assert.equal(roundLeft({ n: 2, words: ['a', 'b'], done: { a: 1, b: 1 } }), 0);
+
+const sum = roundSummary(['a', 'b'], { a: { s: 'known' }, b: { s: 'unknown' } });
+assert.deepEqual(sum, { known: 1, still: 1 });
+
+assert.equal(undecidedCount(rpool, { a: { s: 'known' } }), 2);
+assert.equal(undecidedCount(rpool, { a: K(), b: U(), c: { s: 'ignored' } }), 0);
+assert.equal(firstRoundComplete(rpool, { a: K() }), false);
+assert.equal(firstRoundComplete(rpool, { a: K(), b: U(), c: { s: 'ignored' } }), true);
+assert.equal(firstRoundComplete([], {}), false); // no pool: nothing has been screened
+
+// the gate: first pass done, and any running round finished
+assert.equal(canStartNextRound(rpool, {}, null), false);
+assert.equal(canStartNextRound(rpool, { a: K(), b: U(), c: { s: 'ignored' } }, null), true);
+assert.equal(
+	canStartNextRound(rpool, { a: K(), b: U(), c: { s: 'ignored' } }, { n: 2, words: ['b', 'c'], done: { b: 1 } }),
+	false // round 2 still has an unrated word
+);
+assert.equal(
+	canStartNextRound(rpool, { a: K(), b: U(), c: { s: 'ignored' } }, { n: 2, words: ['b', 'c'], done: { b: 1, c: 1 } }),
+	true
+);
 
 // --- pickNext: uniform over the undecided rest ---
 // Four words, 4000 draws: each should land near 1000.

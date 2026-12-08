@@ -630,6 +630,25 @@ function roundSummary(roundWords, decisions) {
 	return { known, still };
 }
 
+// How many words of the pool have not been rated at all.
+function undecidedCount(poolWords, decisions) {
+	return poolWords.filter((w) => !decisionOf(decisions, w.word)).length;
+}
+
+// The first pass over the pool is done when nothing is left unrated.
+function firstRoundComplete(poolWords, decisions) {
+	return poolWords.length > 0 && undecidedCount(poolWords, decisions) === 0;
+}
+
+// Rounds are strictly sequential: the next one may start only when the pool has
+// been screened once and the current round (if any) is finished. Ending a round
+// early counts as finishing it — its unrated words simply carry into the next one.
+function canStartNextRound(poolWords, decisions, round) {
+	if (!poolWords.length) return false;
+	if (round) return roundLeft(round) === 0;
+	return firstRoundComplete(poolWords, decisions);
+}
+
 if (typeof module !== 'undefined') {
 	module.exports = {
 		decisionOf,
@@ -642,5 +661,8 @@ if (typeof module !== 'undefined') {
 		buildPdf,
 		roundLeft,
 		roundSummary,
+		undecidedCount,
+		firstRoundComplete,
+		canStartNextRound,
 	};
 }

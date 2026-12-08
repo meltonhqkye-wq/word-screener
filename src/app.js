@@ -291,6 +291,10 @@ function startRound() {
 		alert('生词本里没有要复查的词 —— 先标几个「不认识」。');
 		return;
 	}
+	if (!canStartNextRound(words, state.decisions, state.round)) {
+		alert('要按顺序来：第一轮（整个词库）筛完才能开始第二轮，之后每轮也要筛完才能进下一轮。');
+		return;
+	}
 	if (state.round) logRound(state.round); // the round being replaced still counts
 	state.round = { n: nextRoundNumber(), words: list, done: {} };
 	saveState();
@@ -384,21 +388,41 @@ function renderCollected() {
 		.map((w) => `<li><span class="w">${escapeHtml(w)}</span> <button class="small" data-untransfer="${escapeHtml(w)}">撤销</button></li>`)
 		.join('');
 
-	// 轮次入口：一轮进行中时不能重复开，只提示去「筛查」页继续
+	// 轮次入口：严格按顺序 —— 第一轮（整个词库）筛完才能开第二轮，
+	// 之后每一轮也要筛完才能开下一轮。
 	const btn = $('btn-round');
 	const hint = $('round-hint');
+	hint.hidden = true;
+	btn.hidden = true;
+
 	if (state.round) {
-		btn.hidden = true;
+		const left = roundLeft(state.round);
+		if (left > 0) {
+			hint.hidden = false;
+			hint.textContent =
+				`第 ${state.round.n} 轮筛查进行中（还剩 ${left} 个词）—— ` +
+				'到「筛查」页继续，或在那里结束本轮。';
+		} else if (list.length) {
+			btn.hidden = false;
+			btn.textContent = `开始第 ${nextRoundNumber()} 轮筛查（${list.length} 个词）`;
+		} else {
+			hint.hidden = false;
+			hint.textContent = '没有不认识的词了 🎉';
+		}
+	} else if (!words.length) {
+		hint.hidden = false;
+		hint.textContent = '先导入词表，才能开始轮次筛查。';
+	} else if (!canStartNextRound(words, state.decisions, null)) {
 		hint.hidden = false;
 		hint.textContent =
-			`第 ${state.round.n} 轮筛查进行中（还剩 ${roundLeft(state.round)} 个词）—— ` +
-			'到「筛查」页继续，或在那里结束本轮。';
+			`第一轮还没筛完（还剩 ${undecidedCount(words, state.decisions).toLocaleString()} 个词没筛查）—— ` +
+			'全部筛完后才能开始第二轮。';
+	} else if (list.length) {
+		btn.hidden = false;
+		btn.textContent = `开始第 ${nextRoundNumber()} 轮筛查（${list.length} 个词）`;
 	} else {
-		hint.hidden = true;
-		btn.hidden = !list.length;
-		if (list.length) {
-			btn.textContent = `开始第 ${nextRoundNumber()} 轮筛查（${list.length} 个词）`;
-		}
+		hint.hidden = false;
+		hint.textContent = '没有不认识的词了 🎉';
 	}
 }
 

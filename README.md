@@ -27,8 +27,13 @@ screened again: **开始第 2 轮筛查** draws only the words you missed. Every
 works on what is still unknown — words you now rate "Know" leave the list, so
 round after round the list shrinks until there is nothing left you don't know.
 
+Rounds are strictly sequential: the whole pool has to be screened once before
+round 2 can start, and each round has to be finished before the next one opens.
+Until then the 生词本 says what is still missing instead of offering a button.
+
 - Within a round, 「跳过」 keeps the word for the next round instead of resolving it.
-- Progress mid-round survives a reload; a round can also be ended early with 「结束本轮」.
+- Progress mid-round survives a reload; a round can also be ended early with 「结束本轮」
+  — its unrated words simply carry into the next round.
 - Each finished round is logged on the Data tab (轮次记录): words screened, and how
   many are still unknown.
 - Rounds live in the same local storage as everything else and are part of the
