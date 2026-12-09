@@ -1,157 +1,87 @@
-# Word Screener
+# 单词筛查（Word Screener）
 
-A simple web-app to find words missing in your English vocabulary. It's intended
-for users who are non-native English speakers but already have a good
-understanding of the language.
+一个帮你找出「英语里还不认识的词」的小工具，适合已经有一定基础、想把词汇盲区一次摸清的人。
 
-**This fork no longer ships a word pool.** The app starts empty and you import
-your own word list — see [Importing a word list](#importing-a-word-list).
+**这个版本不带内置词库**：打开页面是空的，需要导入自己的词表 —— 见[导入词表](#导入词表)。
 
-## Intro
+## 简介
 
-### How it works
+### 它是怎么工作的
 
-The website shows you one word at a time and asks you to rate it as either
-"Don't know" or "Know". Whenever a word is marked as "Don't know", it is
-collected into a list of unknown words.
+页面一次只显示一个单词，你只需要判断「认识」还是「不认识」。标「不认识」的词会被收进「生词本」。
 
-What you do with this list is up to you. The intended use-case (how I do it) is
-transferring these words into a flashcard app (e.g., Anki). The website allows
-you to mark words in the unknown list as "transferred", which will remove them
-from the list of unknown words.
+生词本怎么用随你。上游作者的用法是把它导进 Anki 之类的卡片工具，页面里可以把词标成「已导出」，标过的词就从生词本里移除。
 
-### Rounds: screening your gaps again
+### 轮次：把不认识的词再筛一遍
 
-Words you rate "Don't know" collect in the 生词本, and from there they can be
-screened again: **开始第 2 轮筛查** draws only the words you missed. Every round
-works on what is still unknown — words you now rate "Know" leave the list, so
-round after round the list shrinks until there is nothing left you don't know.
+标过「不认识」的词会进生词本，从那里可以再筛一轮：点「开始第 2 轮筛查」，只会抽上一轮没记住的词。每一轮只处理「仍然不认识」的词 —— 这一轮标了「认识」的就退出生词本，剩下的进入下一轮，直到没有不认识的词为止。
 
-Rounds are strictly sequential: the whole pool has to be screened once before
-round 2 can start, and each round has to be finished before the next one opens.
-Until then the 生词本 says what is still missing instead of offering a button.
+轮次是严格顺序的：整个词库要先筛完一遍才能开始第 2 轮，之后每一轮也要筛完才能进下一轮。条件没到之前，生词本只会说明还差什么，不显示按钮。
 
-- Within a round, 「跳过」 keeps the word for the next round instead of resolving it.
-- Progress mid-round survives a reload; a round can also be ended early with 「结束本轮」
-  — its unrated words simply carry into the next round.
-- Importing a different word list closes the running round (it is recorded on the
-  Data tab): its words belong to the previous list and could never be drawn again.
-- Each finished round is logged on the Data tab (轮次记录): words screened, and how
-  many are still unknown.
-- Rounds live in the same local storage as everything else and are part of the
-  exported backup.
+- 轮次内点「跳过」，这个词会保留到下一轮，而不是被判定掉。
+- 一轮中途的进度刷新页面不会丢；也可以点「结束本轮」提前收尾，没筛的词顺延到下一轮。
+- 每结束一轮，「数据」页的「轮次记录」会记下这一轮的词数、已重筛数和仍不认识数。
+- 导入另一份词表时，正在进行的轮次会自动结束并记入记录 —— 那些词属于旧词表，已经抽不到了。
+- 轮次和答题进度存在同一份本地数据里，也会包含在导出的备份中。
 
-### Importing a word list
+### 导入词表
 
-Open the page, then either click **Import word list** or drop a file anywhere on
-it. The list is stored in your browser and survives a reload. You can swap it at
-any time from the **Data** tab; progress you already made is kept and reapplied
-to any words that appear in the new list as well.
+打开页面后点「导入词表」，或者把文件直接拖到页面上。词表存在浏览器里，刷新不丢。随时可以在「数据」页换一份；已有的答题进度会保留，并与新词表里重名的词自动对应。
 
-Supported input — UTF-8, one entry per line; blank lines and lines starting with
-`#` are ignored. A file saved by Excel as GB18030/GBK (the Windows default) is
-detected and decoded too, instead of arriving as replacement characters:
+支持的格式：UTF-8，每行一条；空行和以 `#` 开头的行会被忽略。Excel 另存的 GB18030/GBK 文件也能识别，不会变成乱码：
 
-| Input | Meaning |
+| 写法 | 含义 |
 | --- | --- |
-| `abandon` | just the word |
-| `abandon,放弃；抛弃` | word + meaning |
-| `word,meaning` | any column order, provided the first line names the columns |
-| `abandon,2.3` | still accepted — the number is ignored |
+| `abandon` | 只有单词 |
+| `abandon,放弃；抛弃` | 单词加释义 |
+| `word,meaning` | 列序随意，只要第一行写了列名 |
+| `abandon,2.3` | 也能导入，数字会被忽略 |
 
-Comma, semicolon and tab are all detected. Extra columns are dropped, so a list
-carrying frequencies, prevalence or raw counts imports fine and only the word and
-its meaning are kept. Lines that clearly aren't words — pasted sentences, stray
-numbers — are skipped and counted in the import summary.
+逗号、分号、制表符都能自动识别。多余的列会被丢掉，所以带词频、考频的原始词表可以直接导入，只保留单词和释义。明显不是词的行（粘进来的句子、孤立的数字）会被跳过，并在导入结果里计数。
 
-A word listed more than once is folded into a single entry: the first spelling
-wins and the later meanings are appended, because lists built from exam
-vocabularies typically repeat a word once per part of speech or sense
-(`bump v. 颠簸` / `bump v. 撞上`). A repeated part-of-speech tag is written once
-and senses already present are not repeated, so the result reads
-`v. 颠簸；撞上` rather than three near-identical lines.
+同一个词出现多次时会合并成一条：拼写取第一次出现的，后面的释义追加进来 —— 因为按词性或义项拆开排列的词表很常见（`bump v. 颠簸` / `bump v. 撞上`）。重复的词性标记只写一次，已有的义项不会重复，所以结果是 `v. 颠簸；撞上`，而不是三行几乎一样的记录。
 
-The meaning column is optional but easy to add: name it `meaning`, `definition`,
-`释义`, `词义`, `中文` or similar. Without a header the parser guesses — it skips
-the word cell and anything numeric, then prefers the longest remaining cell and
-any cell containing Chinese over a Latin one, so a part-of-speech column like
-`n.` doesn't get picked instead of the translation. Space-separated lists work
-too: in `abandon 放弃` and `give up 放弃` the shift into Chinese marks where the
-translation starts, while `ice cream` stays a single entry.
+释义列可以没有，加上也很简单：列名叫 `meaning`、`definition`、`释义`、`词义`、`中文` 之类都行。没有表头时解析器会猜 —— 跳过单词格和纯数字格，优先选最长的一格，含中文的优先于纯英文，这样 `n.` 这样的词性列不会被误当成释义。空格分隔的词表也能用：`abandon 放弃` 和 `give up 放弃` 里，中文开始的位置就是释义的起点，而 `ice cream` 仍然算一个词。
 
-### Exporting the collected words
+### 导出
 
-The Collected tab exports the unknown words three ways. All of them show only the
-word and its meaning — no title, no date, no numbering, no header row — laid out
-as **four pairs per row** on portrait A4, in small type, because the export is
-meant to be read or printed rather than filed. Every word keeps its own meaning
-in the same cell, so nothing can drift out of alignment; rows are padded to four
-pairs so the grid stays rectangular.
+生词本有三种导出方式。三者都只输出单词和释义 —— 没有标题、日期、编号，也没有表头 —— 按**每行四对**排布在 A4 竖版上，字号偏小，因为导出是拿来看或打印的，不是用来归档的。每个词都和自己的释义在同一格里，不会错位；末尾会补空单元格，让表格保持矩形。
 
-| Button | What you get |
+| 按钮 | 得到什么 |
 | --- | --- |
-| 导出 Word | a real `.docx` (OOXML), opened and edited natively by Word, WPS, LibreOffice, Google Docs — and by document previewers |
-| 导出 PDF | a real `.pdf` file, downloaded directly — no print dialog |
-| 打印 | the browser's print dialog → "Save as PDF" / 「另存为 PDF」, for text you can select and copy |
+| 导出 Word | 真正的 `.docx`（OOXML），Word、WPS、LibreOffice、Google Docs 和各类文档预览都能原生打开 |
+| 导出 PDF | 真正的 `.pdf` 文件，直接下载，不弹打印对话框 |
+| 打印 | 浏览器打印对话框 →「另存为 PDF」，文字可以选中和复制 |
 
-All three are dependency-free. The Word export builds a genuine OOXML package in
-`logic.js` — a ZIP of three XML parts written by hand — so the page still needs no
-library and no network. (An earlier version wrote an HTML file named `.doc`: Word
-sniffs that, but previews, Google Docs and Pages show it as garbage.)
+三者都不依赖任何库。Word 导出在 `logic.js` 里手写了一个完整的 OOXML 包 —— 三个 XML 文件、自己拼的 ZIP —— 所以页面依然不需要库、不需要联网。（早期版本导出的是后缀改成 `.doc` 的 HTML：Word 能猜出来，但预览、Google Docs、Pages 打开都是乱码。）
 
-The PDF export draws each page to a canvas, so Chinese uses the system font
-instead of an embedded one (embedding a CJK font would cost megabytes), and wraps
-the resulting JPEGs in a minimal PDF assembled by `buildPdf()` — xref offsets and
-all. The trade-off: the text is an image, readable and printable but not
-selectable, which is what the 打印 button is for. Line breaking keeps Latin runs
-whole and never lets closing punctuation start a line.
+PDF 导出把每一页画到 canvas 上，中文直接用系统字体（内嵌 CJK 字体要好几 MB），再用 `buildPdf()` 把 JPEG 包成一个最小 PDF —— xref 偏移都是自己算的。代价是文字变成了图片：能看能打印，但不能选中；想要能选中的文字，用「打印」。
 
-### Data storage
+### 数据保存在哪
 
-Both your ratings and the imported word list are stored in your browser's local
-storage on your device. You can export and import your progress, which is needed
-when you switch devices and is highly recommended as a backup. The word list
-itself is not part of that backup — keep the original file around.
+答题进度和导入的词表都存在本机浏览器的 localStorage 里。换设备需要导出／导入迁移进度，也强烈建议定期备份。词表本身不在备份里 —— 原始文件请自己留着。
 
-If the browser refuses to store the list — storage blocked (private mode, a
-sandboxed preview) or genuinely full — the import no longer fails. The list is
-kept in `sessionStorage` and then in memory only, the app says which one is in
-effect, and the Data tab shows 「未永久保存」. Screening works either way; you just
-have to re-import after closing the tab.
+如果浏览器拒绝存词表（存储被禁，比如隐私模式、沙箱预览，或者空间真的满了），导入不会失败：词表会退到 sessionStorage，再退到只存在内存里，页面会告诉你现在是哪种状态，「数据」页显示「未永久保存」。筛查照常可用，只是关掉标签页后要重新导入。
 
-## Technical details
+## 技术细节
 
-You can stop reading here if you are not interested in the technical details.
+不关心实现的话可以到此为止。
 
-### Draw order
+### 出词顺序
 
-Words are drawn uniformly at random, without replacement: each time you rate a
-word it is removed from the running, and the next one is picked with equal
-probability from whatever is left. Nothing else influences the order — not how
-often the word occurs in real text, not what you have answered so far.
+完全随机、不放回：每答一个词就把它从待抽集合里移除，下一个从剩下的里等概率抽取。除此之外没有任何因素影响顺序 —— 不是词频，也不是你前面答了什么。
 
-This is deliberate. The point of the tool is a complete inventory of your gaps,
-so every word has to get the same chance of showing up; weighting the draw would
-bias that inventory toward one slice of the vocabulary. Words marked "Skip" are
-removed from the running too, so they will not come back.
+这是有意的。这个工具的目的是摸清全部盲区，所以每个词都必须有同样的出现机会；按频率加权会让结果偏向某一段词汇。「跳过」的词同样会移出待抽集合，不会再回来。
 
-The consequence is that a large list takes a long time to screen, and rare words
-show up as often as common ones. If that is not what you want, keep the list
-small.
+代价是：大词表要筛很久，生僻词和常见词出现的机会一样多。不想要这个代价，就把词表弄小一点。
 
-### Meanings
+### 释义
 
-"Show meaning" shows the meaning from the imported word list — the app makes no
-network requests at all, so it works offline and what you see is exactly what
-your list says. If the list has no meaning column, the panel says so instead of
-leaving you with a blank card. Words whose meaning was revealed before deciding
-are flagged in the stored rating; the Collected tab shows the meaning next to
-each word and marks those too. Do with that information whatever you want.
+「看释义」显示的释义来自你导入的词表 —— 页面不发起任何网络请求，所以离线可用，看到的就是自己那份词表写的东西。词表没有释义列时，面板会直接说明，而不是给你一张空白卡片。作答前看过释义的词会在记录里打标记，生词本里也会标出来，怎么用这个信息随你。
 
-### Storage format
+### 存储格式
 
-Ratings live under the localStorage key `word-screener-v1` as a single JSON
-object:
+答题进度存在 localStorage 的 `word-screener-v1` 键下，是一个 JSON 对象：
 
 ```json
 {
@@ -163,12 +93,9 @@ object:
 }
 ```
 
-`s` is the rating (`known` / `unknown` / `ignored`), `t` the timestamp, `r`
-marks that the meaning was revealed before deciding, and `tr` marks an unknown
-word as transferred. The export/import feature on the Data tab reads and writes
-exactly this object.
+`s` 是判定（`known` / `unknown` / `ignored`），`t` 是时间戳，`r` 表示作答前看过释义，`tr` 表示这个词已标记为导出。「数据」页的导出／导入备份读写的正是这个对象；导入时会先校验结构，格式不对直接报错，不会让页面崩掉。
 
-The imported pool lives under `word-screener-pool-v1`:
+导入的词表存在 `word-screener-pool-v1` 键下：
 
 ```json
 {
@@ -181,38 +108,27 @@ The imported pool lives under `word-screener-pool-v1`:
 }
 ```
 
-`def` is omitted when the list supplied no meaning. Meanings are the bulk of the
-stored JSON: if a large list would blow the localStorage quota, the import keeps
-the words and drops the meanings (with a warning) rather than failing outright.
-Pools saved by an older build may still carry `zipf` fields; they are ignored.
-Ratings for words that are no longer in the pool are kept: they still show up in
-the Collected tab, and reappear in screening if you import that word again.
+`def` 在没有释义时省略。释义是存储体积的大头：如果词表大到撑爆 localStorage，导入会保留单词、丢掉释义（并给出提示），而不是直接失败。旧版本存下的词表里可能还有 `zipf` 字段，会被忽略。已经不在当前词表里的词的答题记录会保留：它们仍然出现在生词本里；如果之后重新导入包含这个词的词表，又会回到筛查队列。
 
-## Development
+## 开发
 
-Everything is plain HTML/JS with no dependencies; `index.html` is generated from
-`template.html` and the scripts in `src/`:
+全部是纯 HTML/JS，没有任何依赖；`index.html` 由 `template.html` 和 `src/` 下的脚本生成：
 
 ```sh
 node build.js # template.html + src/*.js -> index.html
-node test.js  # unit tests for parsing and the draw logic
+node test.js  # 词表解析、抽词、状态校验的单元测试
 ```
 
-Edit `src/` and `template.html`, never `index.html` — the build overwrites it.
+改 `src/` 和 `template.html`，不要改 `index.html` —— 构建会覆盖它。
 
-`src/logic.js` holds the pure parts (list parsing, uniform draw) and is shared by
-the page and the test suite. `src/app.js` is the UI.
+`src/logic.js` 放纯逻辑（解析词表、等概率抽词、导出文件的字节拼装），页面和测试共用；`src/app.js` 是界面。
 
-## License
+推送到 `master` 后，GitHub Actions 会自动跑测试、重新构建并发布到 GitHub Pages。
 
-- **Code**: [MIT](LICENSE).
-- **Data**: this fork bundles no word data. If you import a list derived from
-  the [word prevalence norms][word-prevalence-norms] by Brysbaert, Mandera,
-  McCormick & Keuleers (2019) — the dataset the upstream project used, available
-  at [osf.io/g4xrt][osf] — note that it is licensed
-  [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/):
-  attribution required, **no commercial use**, share-alike. That restriction
-  applies to the data you import, not to the code in this repository.
+## 许可
+
+- **代码**：[MIT](LICENSE)。
+- **数据**：这个版本不附带任何词表数据。如果你导入的是基于 [word prevalence norms][word-prevalence-norms] 整理的词表（Brysbaert、Mandera、McCormick、Keuleers，2019）—— 上游项目用的就是这份数据，地址 [osf.io/g4xrt][osf] —— 注意它的许可是 [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)：必须署名、**不得商用**、相同方式共享。这个限制作用于你导入的数据，不作用于本仓库的代码。
 
 [word-prevalence-norms]: https://doi.org/10.3758/s13428-018-1077-9
 [osf]: https://osf.io/g4xrt/
