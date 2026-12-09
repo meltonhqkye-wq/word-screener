@@ -1,6 +1,10 @@
 // Usage: node test.js
 const assert = require('node:assert');
 const {
+	decisionOf,
+	setOwn,
+	clearOwn,
+	sanitizeState,
 	makePool,
 	parseWordList,
 	pickNext,
@@ -300,5 +304,84 @@ assert.equal(pickNext(proto, { constructor: { s: 'known' }, zzz: { s: 'known' } 
 
 // --- rand() returning exactly 1 must not read past the end ---
 assert.equal(pickNext(proto, {}, () => 1).word, 'zzz');
+
+// --- a first data row must never be mistaken for a header ---
+// "translate" / "annotate" are words and "翻译" / "注释" are their meanings. Taken
+// as column names, the word would vanish without even a "skipped" count.
+r = parseWordList('translate,翻译\nabandon,放弃');
+assert.equal(r.entries.length, 2);
+assert.equal(r.entries[0].word, 'translate');
+assert.equal(r.entries[0].def, '翻译');
+assert.equal(r.skipped, 0);
+
+r = parseWordList('annotate\t注释\nabandon\t放弃');
+assert.equal(r.entries.length, 2);
+assert.equal(r.entries[0].word, 'annotate');
+
+r = parseWordList('mean,意思\nabandon,放弃');
+assert.equal(r.entries[0].word, 'mean');
+
+// --- decisions: words that collide with Object.prototype ---
+// "__proto__" cannot be stored by assignment: it would replace the prototype,
+// leaving the word undecided for ever, so it is drawn again and again.
+const protoDec = {};
+setOwn(protoDec, '__proto__', { s: 'known', t: 1 });
+assert.equal(Object.hasOwn(protoDec, '__proto__'), true);
+assert.deepEqual(decisionOf(protoDec, '__proto__'), { s: 'known', t: 1 });
+assert.equal(Object.getPrototypeOf(protoDec), Object.prototype); // prototype untouched
+assert.equal(pickNext(parseData('__proto__\nzzz'), protoDec, () => 0).word, 'zzz');
+// the rating also survives the JSON round-trip through localStorage
+assert.deepEqual(decisionOf(JSON.parse(JSON.stringify(protoDec)), '__proto__'), { s: 'known', t: 1 });
+clearOwn(protoDec, '__proto__');
+assert.equal(Object.hasOwn(protoDec, '__proto__'), false);
+assert.equal(decisionOf(protoDec, '__proto__'), undefined);
+
+// "constructor" is a real word: reading an undecided one must not yield the
+// prototype's constructor (undo would then store an empty rating).
+assert.equal(decisionOf({}, 'constructor'), undefined);
+assert.equal(decisionOf({}, 'toString'), undefined);
+const cDec = {};
+setOwn(cDec, 'constructor', { s: 'unknown', t: 1 });
+assert.deepEqual(decisionOf(cDec, 'constructor'), { s: 'unknown', t: 1 });
+assert.equal(pickNext(parseData('constructor'), cDec, () => 0), null);
+
+// --- sanitizeState: a backup is untrusted input ---
+assert.equal(sanitizeState(null), null);
+assert.equal(sanitizeState([]), null);
+assert.equal(sanitizeState({}), null);
+assert.equal(sanitizeState({ decisions: null }), null); // typeof null === 'object'
+assert.equal(sanitizeState({ decisions: [] }), null);
+assert.equal(sanitizeState({ decisions: { a: 'known' } }), null); // no usable rating
+
+assert.deepEqual(sanitizeState({ decisions: {} }), { decisions: {} });
+
+assert.deepEqual(
+	sanitizeState({ decisions: { abandon: { s: 'unknown', t: 5, r: 1 }, ok: { s: 'known' } } }),
+	{ decisions: { abandon: { s: 'unknown', t: 5, r: 1 }, ok: { s: 'known', t: 0 } } }
+);
+
+// unusable ratings are dropped, the good ones survive
+assert.deepEqual(Object.keys(sanitizeState({ decisions: { a: { s: 'bogus' }, b: { s: 'known', t: 1 } } }).decisions), ['b']);
+
+// a malformed round must never reach the screener (drawSet would throw on it)
+assert.equal(sanitizeState({ decisions: {}, round: { n: 2 } }).round, undefined);
+assert.equal(sanitizeState({ decisions: {}, round: { n: 2, words: 'abc' } }).round, undefined);
+assert.deepEqual(
+	sanitizeState({ decisions: {}, round: { n: 2, words: ['a', 5, ''], done: { a: 1 } } }).round,
+	{ n: 2, words: ['a'], done: { a: 1 } }
+);
+
+// roundLog entries are filtered to the fields the table reads
+const cleanLog = sanitizeState({
+	decisions: {},
+	roundLog: [{ n: 1, at: 1, screened: 2, total: 3, left: 1 }, { n: 0 }, null],
+}).roundLog;
+assert.equal(cleanLog.length, 1);
+assert.deepEqual(cleanLog[0], { n: 1, at: 1, screened: 2, total: 3, left: 1 });
+
+// a "__proto__" key inside a backup stays a rating, not a prototype
+const protoState = sanitizeState(JSON.parse('{"decisions":{"__proto__":{"s":"known","t":1}}}'));
+assert.equal(Object.hasOwn(protoState.decisions, '__proto__'), true);
+assert.equal(Object.getPrototypeOf(protoState.decisions), Object.prototype);
 
 console.log('all tests passed');

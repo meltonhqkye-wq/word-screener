@@ -34,6 +34,8 @@ Until then the 生词本 says what is still missing instead of offering a button
 - Within a round, 「跳过」 keeps the word for the next round instead of resolving it.
 - Progress mid-round survives a reload; a round can also be ended early with 「结束本轮」
   — its unrated words simply carry into the next round.
+- Importing a different word list closes the running round (it is recorded on the
+  Data tab): its words belong to the previous list and could never be drawn again.
 - Each finished round is logged on the Data tab (轮次记录): words screened, and how
   many are still unknown.
 - Rounds live in the same local storage as everything else and are part of the
@@ -47,7 +49,8 @@ any time from the **Data** tab; progress you already made is kept and reapplied
 to any words that appear in the new list as well.
 
 Supported input — UTF-8, one entry per line; blank lines and lines starting with
-`#` are ignored:
+`#` are ignored. A file saved by Excel as GB18030/GBK (the Windows default) is
+detected and decoded too, instead of arriving as replacement characters:
 
 | Input | Meaning |
 | --- | --- |

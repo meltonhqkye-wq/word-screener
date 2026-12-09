@@ -14,6 +14,86 @@ function decisionOf(decisions, word) {
 	return Object.hasOwn(decisions, word) ? decisions[word] : undefined;
 }
 
+// Writing needs the same guard as reading: `decisions['__proto__'] = d` would
+// set the prototype instead of storing a rating, so the word stays "undecided"
+// for ever and the draw keeps returning it. Assignment also cannot be trusted
+// for "constructor" / "toString" — reading those back yields a function, which
+// a plain `{ ...prev }` then turns into `{}`, a rating with no status at all.
+function setOwn(obj, key, value) {
+	Object.defineProperty(obj, key, {
+		value,
+		writable: true,
+		enumerable: true,
+		configurable: true,
+	});
+}
+
+function clearOwn(obj, key) {
+	if (Object.hasOwn(obj, key)) delete obj[key];
+}
+
+// ---------- saved state ----------
+
+const STATUSES = new Set(['known', 'unknown', 'ignored']);
+
+// A backup file is untrusted input: rejecting a wrong shape here is what keeps
+// `Object.hasOwn(null, …)` from throwing during the first render, after which
+// the page is dead and even the reset button is out of reach. Returns a clean
+// state object, or null when the input cannot be a backup at all.
+function sanitizeState(raw) {
+	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+	const src = raw.decisions;
+	if (!src || typeof src !== 'object' || Array.isArray(src)) return null;
+
+	const decisions = {};
+	let total = 0;
+	let kept = 0;
+	for (const [word, d] of Object.entries(src)) {
+		total++;
+		if (!word || !d || typeof d !== 'object') continue;
+		if (!STATUSES.has(d.s)) continue;
+		const out = { s: d.s, t: Number.isFinite(d.t) ? d.t : 0 };
+		if (d.r) out.r = 1;
+		if (d.tr) out.tr = 1;
+		if (Number.isInteger(d.rn) && d.rn > 0) out.rn = d.rn;
+		setOwn(decisions, word, out);
+		kept++;
+	}
+	// A file with ratings that are all unusable is not a backup of this app;
+	// importing it would wipe the current progress with an empty state.
+	if (total && !kept) return null;
+
+	let round = null;
+	const r = raw.round;
+	if (r && typeof r === 'object' && Array.isArray(r.words)) {
+		const words = r.words.filter((w) => typeof w === 'string' && w);
+		if (words.length) {
+			const done = {};
+			const doneSrc = r.done && typeof r.done === 'object' ? r.done : {};
+			for (const w of Object.keys(doneSrc)) setOwn(done, w, 1);
+			round = { n: Number.isInteger(r.n) && r.n > 0 ? r.n : 1, words, done };
+		}
+	}
+
+	const roundLog = Array.isArray(raw.roundLog)
+		? raw.roundLog
+				.filter((e) => e && typeof e === 'object' && Number.isInteger(e.n) && e.n > 0)
+				.slice(-100)
+				.map((e) => ({
+					n: e.n,
+					at: Number.isFinite(e.at) ? e.at : 0,
+					screened: Number.isFinite(e.screened) ? e.screened : 0,
+					total: Number.isFinite(e.total) ? e.total : 0,
+					left: Number.isFinite(e.left) ? e.left : 0,
+				}))
+		: [];
+
+	const state = { decisions };
+	if (round) state.round = round;
+	if (roundLog.length) state.roundLog = roundLog;
+	return state;
+}
+
 // ---------- pool ----------
 
 // entries: [{ word: string, def?: string }] -> runtime pool. Pools saved by an
@@ -180,11 +260,12 @@ function parseWordList(text) {
 		if (cells.length > 1) {
 			const wi = cells.findIndex((c) => WORD_HEADER.test(c));
 			const di = cells.findIndex((c) => DEF_HEADER.test(c));
-			if (wi >= 0 || di >= 0) {
-				// No column named "word": take the first one that is not the meaning,
-				// rather than blindly assuming column 0.
-				wordCol = wi >= 0 ? wi : cells.findIndex((_, i) => i !== di);
-				if (wordCol < 0) wordCol = 0;
+			// Only a row that names the *word* column counts as a header. A first
+			// row whose meaning happens to read "翻译" / "意思" / "note" is data
+			// ("translate,翻译"), and swallowing it would drop a word silently:
+			// it is not counted as skipped, so the import summary looks clean.
+			if (wi >= 0) {
+				wordCol = wi;
 				defCol = di;
 				start = 1;
 			}
@@ -652,6 +733,9 @@ function canStartNextRound(poolWords, decisions, round) {
 if (typeof module !== 'undefined') {
 	module.exports = {
 		decisionOf,
+		setOwn,
+		clearOwn,
+		sanitizeState,
 		makePool,
 		parseWordList,
 		pickNext,

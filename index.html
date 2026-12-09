@@ -268,6 +268,7 @@
 		<label class="filebtn"><button onclick="this.parentNode.querySelector('input').click()">导入备份</button><input type="file" id="import-file" accept="application/json"></label>
 		<button id="btn-reset" class="danger">清空答题进度</button>
 	</div>
+	<p class="save-slot" id="save-slot-data" hidden></p>
 	<p class="pool-meta">
 		答题进度和导入的词表都存在本机浏览器的 localStorage 里 —— 换设备时用导出／导入迁移进度，
 		词表需要另外带过去。
@@ -296,6 +297,86 @@
 // always look up decisions through this guard, never by direct indexing.
 function decisionOf(decisions, word) {
 	return Object.hasOwn(decisions, word) ? decisions[word] : undefined;
+}
+
+// Writing needs the same guard as reading: `decisions['__proto__'] = d` would
+// set the prototype instead of storing a rating, so the word stays "undecided"
+// for ever and the draw keeps returning it. Assignment also cannot be trusted
+// for "constructor" / "toString" — reading those back yields a function, which
+// a plain `{ ...prev }` then turns into `{}`, a rating with no status at all.
+function setOwn(obj, key, value) {
+	Object.defineProperty(obj, key, {
+		value,
+		writable: true,
+		enumerable: true,
+		configurable: true,
+	});
+}
+
+function clearOwn(obj, key) {
+	if (Object.hasOwn(obj, key)) delete obj[key];
+}
+
+// ---------- saved state ----------
+
+const STATUSES = new Set(['known', 'unknown', 'ignored']);
+
+// A backup file is untrusted input: rejecting a wrong shape here is what keeps
+// `Object.hasOwn(null, …)` from throwing during the first render, after which
+// the page is dead and even the reset button is out of reach. Returns a clean
+// state object, or null when the input cannot be a backup at all.
+function sanitizeState(raw) {
+	if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+	const src = raw.decisions;
+	if (!src || typeof src !== 'object' || Array.isArray(src)) return null;
+
+	const decisions = {};
+	let total = 0;
+	let kept = 0;
+	for (const [word, d] of Object.entries(src)) {
+		total++;
+		if (!word || !d || typeof d !== 'object') continue;
+		if (!STATUSES.has(d.s)) continue;
+		const out = { s: d.s, t: Number.isFinite(d.t) ? d.t : 0 };
+		if (d.r) out.r = 1;
+		if (d.tr) out.tr = 1;
+		if (Number.isInteger(d.rn) && d.rn > 0) out.rn = d.rn;
+		setOwn(decisions, word, out);
+		kept++;
+	}
+	// A file with ratings that are all unusable is not a backup of this app;
+	// importing it would wipe the current progress with an empty state.
+	if (total && !kept) return null;
+
+	let round = null;
+	const r = raw.round;
+	if (r && typeof r === 'object' && Array.isArray(r.words)) {
+		const words = r.words.filter((w) => typeof w === 'string' && w);
+		if (words.length) {
+			const done = {};
+			const doneSrc = r.done && typeof r.done === 'object' ? r.done : {};
+			for (const w of Object.keys(doneSrc)) setOwn(done, w, 1);
+			round = { n: Number.isInteger(r.n) && r.n > 0 ? r.n : 1, words, done };
+		}
+	}
+
+	const roundLog = Array.isArray(raw.roundLog)
+		? raw.roundLog
+				.filter((e) => e && typeof e === 'object' && Number.isInteger(e.n) && e.n > 0)
+				.slice(-100)
+				.map((e) => ({
+					n: e.n,
+					at: Number.isFinite(e.at) ? e.at : 0,
+					screened: Number.isFinite(e.screened) ? e.screened : 0,
+					total: Number.isFinite(e.total) ? e.total : 0,
+					left: Number.isFinite(e.left) ? e.left : 0,
+				}))
+		: [];
+
+	const state = { decisions };
+	if (round) state.round = round;
+	if (roundLog.length) state.roundLog = roundLog;
+	return state;
 }
 
 // ---------- pool ----------
@@ -464,11 +545,12 @@ function parseWordList(text) {
 		if (cells.length > 1) {
 			const wi = cells.findIndex((c) => WORD_HEADER.test(c));
 			const di = cells.findIndex((c) => DEF_HEADER.test(c));
-			if (wi >= 0 || di >= 0) {
-				// No column named "word": take the first one that is not the meaning,
-				// rather than blindly assuming column 0.
-				wordCol = wi >= 0 ? wi : cells.findIndex((_, i) => i !== di);
-				if (wordCol < 0) wordCol = 0;
+			// Only a row that names the *word* column counts as a header. A first
+			// row whose meaning happens to read "翻译" / "意思" / "note" is data
+			// ("translate,翻译"), and swallowing it would drop a word silently:
+			// it is not counted as skipped, so the import summary looks clean.
+			if (wi >= 0) {
+				wordCol = wi;
 				defCol = di;
 				start = 1;
 			}
@@ -936,6 +1018,9 @@ function canStartNextRound(poolWords, decisions, round) {
 if (typeof module !== 'undefined') {
 	module.exports = {
 		decisionOf,
+		setOwn,
+		clearOwn,
+		sanitizeState,
 		makePool,
 		parseWordList,
 		pickNext,
@@ -978,8 +1063,10 @@ let stateWarned = false;
 
 function loadState() {
 	try {
-		const s = JSON.parse(localStorage.getItem(STORE_KEY));
-		if (s && s.decisions) return s;
+		// Same validation as an imported backup: a half-written or hand-edited
+		// value must not take the page down before it can render.
+		const s = sanitizeState(JSON.parse(localStorage.getItem(STORE_KEY)));
+		if (s) return s;
 	} catch (e) {
 		/* corrupt state, or storage blocked: start fresh */
 	}
@@ -1073,76 +1160,103 @@ function storePool(p) {
 	return null;
 }
 
-function importWordList(file) {
-	file.text().then((text) => {
-		const { entries, skipped, merged } = parseWordList(text);
-		if (!entries.length) {
-			alert(
-				`“${file.name}”里没有找到可用的词。\n\n` +
-					'需要每行一个词 —— 纯文本、CSV 或 TSV 都可以。'
-			);
-			return;
+// file.text() always assumes UTF-8. A CSV saved by Excel on a Chinese Windows is
+// GB18030, and decoding that as UTF-8 does not fail — it yields replacement
+// characters, so every meaning arrives as rubbish with no warning at all.
+// Decode strictly as UTF-8 first, then fall back to GB18030.
+function readTextFile(file) {
+	return file.arrayBuffer().then((buf) => {
+		const bytes = new Uint8Array(buf);
+		try {
+			return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+		} catch (e) {
+			try {
+				return new TextDecoder('gb18030').decode(bytes);
+			} catch (e2) {
+				return new TextDecoder('utf-8').decode(bytes); // last resort: U+FFFD
+			}
 		}
-
-		let carried = 0;
-		for (const e of entries) if (decisionOf(state.decisions, e.word)) carried++;
-
-		const p = { name: file.name, at: Date.now(), entries };
-		const hadDefs = entries.some((e) => e.def);
-		let where = storePool(p);
-		let droppedDefs = false;
-		// Definitions are the bulkiest part of the pool, so a genuine quota problem
-		// is worth retrying without them. Blocked storage gains nothing from it.
-		if (!where && hadDefs && storePool.problem === 'quota') {
-			p.entries = entries.map(({ word }) => ({ word }));
-			where = storePool(p);
-			droppedDefs = !!where;
-		}
-
-		if (!where) {
-			// Storage refused everything. Rather than leaving the user with a dead
-			// app, keep the list in memory for this session — with its meanings,
-			// since memory has no quota to save for — and say exactly why.
-			p.entries = entries;
-			poolWhere = 'memory';
-			setPool(p);
-			undoStack.length = 0;
-			current = null;
-			renderAll();
-			nextWord();
-			showView('screen');
-			const need = JSON.stringify(p).length * 2; // UTF-16, as localStorage counts it
-			const used = storageBytes();
-			alert(
-				storePool.problem === 'quota'
-					? `浏览器存储空间不够：这份词表需要约 ${fmtSize(need)}，` +
-							`本页面已用约 ${used < 0 ? '未知' : fmtSize(used)}。\n\n` +
-							'词表已载入，但只在本次打开期间有效 —— 关掉页面后要重新导入。'
-					: '这个页面被浏览器禁止使用本地存储（常见于隐私模式或预览窗口）。\n\n' +
-							'词表已载入，但只在本次打开期间有效 —— 关掉页面后要重新导入。'
-			);
-			return;
-		}
-
-		poolWhere = where;
-		setPool(p);
-		undoStack.length = 0;
-		current = null;
-		renderAll();
-		nextWord();
-		showView('screen');
-
-		if (droppedDefs) {
-			alert('浏览器存储空间不够，释义没能保存（单词已载入）。\n\n想看释义的话，把词表拆小一点再导入。');
-		}
-		let msg = `已载入 ${entries.length.toLocaleString()} 个词`;
-		if (!p.entries.some((e) => e.def)) msg += ' · 无释义列';
-		if (merged) msg += ` · 合并 ${merged.toLocaleString()} 行重复词`;
-		if (skipped) msg += ` · 跳过 ${skipped.toLocaleString()} 行`;
-		if (carried) msg += ` · 匹配到 ${carried.toLocaleString()} 条已有记录`;
-		if (where === 'session') msg += ' · 仅本次会话保存';
-		toast(msg);
 	});
+}
+
+// Common tail of an import: the new list replaces the old one, and any round in
+// progress is closed. A round holds the words of the *previous* pool; after a
+// swap they cannot be drawn any more, so the round would sit "in progress" with
+// no way to finish it.
+function finishImport(p) {
+	abandonRound();
+	seenMeaning.clear();
+	undoStack.length = 0;
+	current = null;
+	setPool(p);
+	saveState(); // a round closed here must not come back after a reload
+	renderAll();
+	nextWord();
+	showView('screen');
+}
+
+function importWordList(file) {
+	return readTextFile(file)
+		.then((text) => {
+			const { entries, skipped, merged } = parseWordList(text);
+			if (!entries.length) {
+				alert(
+					`“${file.name}”里没有找到可用的词。\n\n` +
+						'需要每行一个词 —— 纯文本、CSV 或 TSV 都可以。'
+				);
+				return;
+			}
+
+			let carried = 0;
+			for (const e of entries) if (decisionOf(state.decisions, e.word)) carried++;
+
+			const p = { name: file.name, at: Date.now(), entries };
+			const hadDefs = entries.some((e) => e.def);
+			let where = storePool(p);
+			let droppedDefs = false;
+			// Definitions are the bulkiest part of the pool, so a genuine quota problem
+			// is worth retrying without them. Blocked storage gains nothing from it.
+			if (!where && hadDefs && storePool.problem === 'quota') {
+				p.entries = entries.map(({ word }) => ({ word }));
+				where = storePool(p);
+				droppedDefs = !!where;
+			}
+
+			if (!where) {
+				// Storage refused everything. Rather than leaving the user with a dead
+				// app, keep the list in memory for this session — with its meanings,
+				// since memory has no quota to save for — and say exactly why.
+				p.entries = entries;
+				poolWhere = 'memory';
+				finishImport(p);
+				const need = JSON.stringify(p).length * 2; // UTF-16, as localStorage counts it
+				const used = storageBytes();
+				alert(
+					storePool.problem === 'quota'
+						? `浏览器存储空间不够：这份词表需要约 ${fmtSize(need)}，` +
+								`本页面已用约 ${used < 0 ? '未知' : fmtSize(used)}。\n\n` +
+								'词表已载入，但只在本次打开期间有效 —— 关掉页面后要重新导入。'
+						: '这个页面被浏览器禁止使用本地存储（常见于隐私模式或预览窗口）。\n\n' +
+								'词表已载入，但只在本次打开期间有效 —— 关掉页面后要重新导入。'
+				);
+				return;
+			}
+
+			poolWhere = where;
+			finishImport(p);
+
+			if (droppedDefs) {
+				alert('浏览器存储空间不够，释义没能保存（单词已载入）。\n\n想看释义的话，把词表拆小一点再导入。');
+			}
+			let msg = `已载入 ${entries.length.toLocaleString()} 个词`;
+			if (!p.entries.some((e) => e.def)) msg += ' · 无释义列';
+			if (merged) msg += ` · 合并 ${merged.toLocaleString()} 行重复词`;
+			if (skipped) msg += ` · 跳过 ${skipped.toLocaleString()} 行`;
+			if (carried) msg += ` · 匹配到 ${carried.toLocaleString()} 条已有记录`;
+			if (where === 'session') msg += ' · 仅本次会话保存';
+			toast(msg);
+		})
+		.catch(() => alert(`读取“${file.name}”失败 —— 文件可能已损坏或被其它程序占用。`));
 }
 
 function clearPool() {
@@ -1188,12 +1302,14 @@ function nextWord() {
 function decide(status) {
 	if (!current) return;
 	const word = current.word;
-	const prev = state.decisions[word];
+	// Never index `decisions` directly: "constructor" is a real English word, and
+	// the prototype's constructor would be read back as a previous rating.
+	const prev = decisionOf(state.decisions, word);
 
 	if (status === 'ignored' && state.round) {
 		// Mid-round skip: the word keeps its rating (it stays a gap for the next
 		// round) and just sits this one out.
-		state.round.done[word] = 1;
+		setOwn(state.round.done, word, 1);
 		undoStack.push({ word, prev: prev ? { ...prev } : null });
 		saveState();
 		nextWord();
@@ -1204,8 +1320,8 @@ function decide(status) {
 	const d = { s: status, t: Date.now() };
 	if (seenMeaning.has(word)) d.r = 1;
 	if (state.round) d.rn = state.round.n;
-	state.decisions[word] = d;
-	if (state.round) state.round.done[word] = 1;
+	setOwn(state.decisions, word, d);
+	if (state.round) setOwn(state.round.done, word, 1);
 	undoStack.push({ word, prev: prev ? { ...prev } : null });
 	if (undoStack.length > 200) undoStack.shift();
 	saveState();
@@ -1217,9 +1333,9 @@ function undo() {
 	const item = undoStack.pop();
 	if (!item) return;
 	const w = item.word;
-	if (item.prev) state.decisions[w] = { ...item.prev };
-	else delete state.decisions[w];
-	if (state.round) delete state.round.done[w];
+	if (item.prev) setOwn(state.decisions, w, { ...item.prev });
+	else clearOwn(state.decisions, w);
+	if (state.round) clearOwn(state.round.done, w);
 	saveState();
 	current = byWord.get(w) || null;
 	renderAll();
@@ -1272,11 +1388,19 @@ function logRound(r) {
 	state.roundLog.push({
 		n: r.n,
 		at: Date.now(),
-		screened: Object.keys(r.done).length,
+		screened: r.words.filter((w) => decisionOf(r.done, w)).length,
 		total: r.words.length,
 		left: roundSummary(r.words, state.decisions).still,
 	});
 	if (state.roundLog.length > 100) state.roundLog.shift();
+}
+
+// A round whose words are no longer in the pool can never be finished. Close it
+// (keeping the record) instead of leaving the screener stuck on it.
+function abandonRound() {
+	if (!state.round) return;
+	logRound(state.round);
+	state.round = null;
 }
 
 // The meaning is whatever the imported list says — no request leaves the page,
@@ -1408,7 +1532,7 @@ function exportList() {
 // a click on an actual anchor is the one thing every browser honours.
 let lastBlobUrl = null;
 
-function offerDownload(blob, filename) {
+function offerDownload(blob, filename, slotId) {
 	lastBlobUrl && URL.revokeObjectURL(lastBlobUrl);
 	const url = URL.createObjectURL(blob);
 	lastBlobUrl = url;
@@ -1421,7 +1545,9 @@ function offerDownload(blob, filename) {
 	a.click();
 	a.remove();
 
-	const slot = $('save-slot');
+	// The fallback link has to live in the view the user is looking at, so the
+	// caller says which slot to fill.
+	const slot = $(slotId || 'save-slot');
 	slot.hidden = false;
 	slot.innerHTML =
 		`<a href="${url}" download="${escapeHtml(filename)}">${escapeHtml(filename)}</a>` +
@@ -1627,17 +1753,34 @@ const pct = (num, den) => (den ? ((num / den) * 100).toFixed(1) : '0.0');
 function renderStats() {
 	const ds = Object.values(state.decisions);
 	const total = words.length;
-	const done = ds.length;
-	const unknown = ds.filter((d) => d.s === 'unknown').length;
+	// Progress is measured against the current pool. `ds.length` counts every
+	// rating ever made, so after swapping word lists it exceeds the pool and the
+	// percentage reads 300% — the two numbers answer different questions.
+	let done = 0;
+	let known = 0;
+	let unknown = 0;
+	let ignored = 0;
+	let peeked = 0;
+	for (const w of words) {
+		const d = decisionOf(state.decisions, w.word);
+		if (!d) continue;
+		done++;
+		if (d.s === 'known') known++;
+		else if (d.s === 'unknown') unknown++;
+		else if (d.s === 'ignored') ignored++;
+		if (d.r) peeked++;
+	}
+	const gaps = collected().length; // every gap, including ones outside this pool
+	const outside = ds.length - done; // ratings whose word is not in this pool
 	const midnight = new Date();
 	midnight.setHours(0, 0, 0, 0);
 	const today = ds.filter((d) => d.t >= midnight.getTime()).length;
 
 	$('progress').textContent = total
 		? `已筛查 ${done.toLocaleString()} / ${total.toLocaleString()} · ` +
-		  `生词 ${unknown} · 今日 ${today}`
+		  `生词 ${gaps.toLocaleString()} · 今日 ${today.toLocaleString()}`
 		: '还没有词表 —— 导入一份就可以开始。';
-	$('tab-collected').textContent = `生词本（${collected().length}）`;
+	$('tab-collected').textContent = `生词本（${gaps}）`;
 
 	$('pool-info').textContent = total
 		? `${total.toLocaleString()} 个词` +
@@ -1646,9 +1789,6 @@ function renderStats() {
 		  (poolWhere === 'local' ? '' : ' · 未永久保存（关掉页面会丢失）')
 		: '还没有导入词表。支持纯文本或 CSV/TSV，每行一个词。';
 
-	const known = ds.filter((d) => d.s === 'known').length;
-	const ignored = ds.filter((d) => d.s === 'ignored').length;
-	const peeked = ds.filter((d) => d.r).length;
 	const rows = [
 		['词库', `${total.toLocaleString()} 个词`],
 		['已筛查', `${done.toLocaleString()}${total ? `（${pct(done, total)}%）` : ''}`],
@@ -1657,10 +1797,14 @@ function renderStats() {
 		['跳过', ignored.toLocaleString()],
 		['先看释义后作答', peeked.toLocaleString()],
 	];
+	if (outside > 0) {
+		rows.push(['词库外的记录', `${outside.toLocaleString()}（换过词表后仍保留）`]);
+	}
 	if (state.round) {
+		const screened = state.round.words.filter((w) => decisionOf(state.round.done, w)).length;
 		rows.push([
 			'当前轮次',
-			`第 ${state.round.n} 轮（已重筛 ${Object.keys(state.round.done).length} / ${state.round.words.length}）`,
+			`第 ${state.round.n} 轮（已重筛 ${screened} / ${state.round.words.length}）`,
 		]);
 	}
 
@@ -1685,31 +1829,45 @@ function renderRounds() {
 
 function exportState() {
 	const blob = new Blob([JSON.stringify(state)], { type: 'application/json' });
-	const a = document.createElement('a');
-	a.href = URL.createObjectURL(blob);
-	a.download = 'word-screener-backup.json';
-	a.click();
-	URL.revokeObjectURL(a.href);
+	// Revoking the object URL right after click() aborts the download in Firefox
+	// and some Safari versions, so go through the shared helper instead.
+	offerDownload(blob, `word-screener-backup-${todayStamp()}.json`, 'save-slot-data');
+	toast(`备份已生成 · ${Object.keys(state.decisions).length.toLocaleString()} 条记录`);
 }
 
 function importState(file) {
-	file.text().then((text) => {
-		try {
-			const s = JSON.parse(text);
-			if (!s || typeof s.decisions !== 'object') throw new Error('bad format');
+	return readTextFile(file)
+		.then((text) => {
+			let raw;
+			try {
+				raw = JSON.parse(text.replace(/^\uFEFF/, ''));
+			} catch (e) {
+				alert('导入失败：这不是一个有效的 JSON 文件。');
+				return;
+			}
+			const s = sanitizeState(raw);
+			if (!s) {
+				alert('导入失败：这份文件不像是本工具导出的备份（缺少可用的 decisions）。');
+				return;
+			}
 			state = s;
+			// Undo history belongs to the state that was just replaced.
+			undoStack.length = 0;
+			seenMeaning.clear();
 			saveState();
 			renderAll();
 			nextWord();
-		} catch (e) {
-			alert('导入失败：' + e.message);
-		}
-	});
+			toast(`已导入备份 · ${Object.keys(s.decisions).length.toLocaleString()} 条记录`);
+		})
+		.catch(() => alert(`读取“${file.name}”失败 —— 文件可能已损坏或被其它程序占用。`));
 }
 
 function resetState() {
 	if (!confirm('要清空全部答题进度吗？建议先导出备份！')) return;
 	state = { decisions: {} };
+	// Otherwise Z would bring back a rating that was just erased.
+	undoStack.length = 0;
+	seenMeaning.clear();
 	saveState();
 	renderAll();
 	nextWord();
@@ -1857,7 +2015,11 @@ document.addEventListener('drop', (e) => {
 
 document.addEventListener('keydown', (e) => {
 	if (e.altKey || e.ctrlKey || e.metaKey) return;
-	if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) return;
+	// Holding a key repeats keydown; without this, leaning on J or N answers
+	// dozens of words in a second and every one of them is already saved.
+	if (e.repeat) return;
+	const el = document.activeElement;
+	if (el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)) return;
 	if ($('view-screen').hidden) return;
 	if (!words.length) return;
 	const key = e.key.toLowerCase();
